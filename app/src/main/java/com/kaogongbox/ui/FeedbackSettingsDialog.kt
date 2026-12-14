@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -44,6 +46,7 @@ fun FeedbackSettingsDialog(
     val context = LocalContext.current
     val settings = BoxStorage.feedbackSettings
     var confirmClear by remember { mutableStateOf(false) }
+    var showChangelog by remember { mutableStateOf(false) }
     val updateState = AppUpdater.uiState
     val isCheckingUpdate = updateState is UpdateUiState.Checking
     val manualMsg = AppUpdater.lastManualCheckMessage
@@ -58,6 +61,7 @@ fun FeedbackSettingsDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 18.dp)
             ) {
                 Row(
@@ -126,56 +130,75 @@ fun FeedbackSettingsDialog(
 
                 HorizontalDivider(color = BoxColors.HairlineBorder.copy(alpha = 0.7f))
 
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(vertical = 10.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text(
-                            text = "应用版本 v${AppUpdater.currentVersionName}",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = BoxColors.InkPrimary
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        val statusSubtitle = when {
-                            isCheckingUpdate -> "正在检查 GitHub 最新版本..."
-                            manualMsg != null -> manualMsg
-                            AppUpdater.availableRelease != null -> "发现新版本 v${AppUpdater.availableRelease?.version}"
-                            else -> "启动时自动静默检查更新"
-                        }
-                        Text(
-                            text = statusSubtitle,
-                            fontSize = 12.sp,
-                            color = if (AppUpdater.availableRelease != null) BoxColors.HintText else BoxColors.InkSecondary
-                        )
+                    Text(
+                        text = "应用版本 v${AppUpdater.currentVersionName}",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = BoxColors.InkPrimary
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    val statusSubtitle = when {
+                        isCheckingUpdate -> "正在检查 GitHub 最新版本..."
+                        manualMsg != null -> manualMsg
+                        AppUpdater.availableRelease != null -> "发现新版本 v${AppUpdater.availableRelease?.version}"
+                        else -> "启动时自动静默检查更新"
                     }
-                    OutlinedButton(
-                        onClick = {
-                            FeedbackEngine.tap()
-                            if (AppUpdater.availableRelease != null) {
-                                AppUpdater.openDialogForAvailable()
-                            } else {
-                                AppUpdater.checkForUpdate(context, silent = false)
-                            }
-                        },
-                        enabled = !isCheckingUpdate,
-                        shape = RoundedCornerShape(10.dp),
-                        border = BorderStroke(1.dp, BoxColors.AccentIndigo),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = BoxColors.AccentIndigo)
+                    Text(
+                        text = statusSubtitle,
+                        fontSize = 12.sp,
+                        color = if (AppUpdater.availableRelease != null) BoxColors.HintText else BoxColors.InkSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = when {
-                                isCheckingUpdate -> "检查中"
-                                AppUpdater.availableRelease != null -> "去更新"
-                                else -> "检查更新"
+                        OutlinedButton(
+                            onClick = {
+                                FeedbackEngine.tap()
+                                showChangelog = true
                             },
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, BoxColors.HairlineBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = BoxColors.InkPrimary)
+                        ) {
+                            Text(
+                                text = "更新记录",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                FeedbackEngine.tap()
+                                if (AppUpdater.availableRelease != null) {
+                                    AppUpdater.openDialogForAvailable()
+                                } else {
+                                    AppUpdater.checkForUpdate(context, silent = false)
+                                }
+                            },
+                            enabled = !isCheckingUpdate,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, BoxColors.AccentIndigo),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = BoxColors.AccentIndigo)
+                        ) {
+                            Text(
+                                text = when {
+                                    isCheckingUpdate -> "检查中"
+                                    AppUpdater.availableRelease != null -> "去更新"
+                                    else -> "检查更新"
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
                 }
 
@@ -242,6 +265,17 @@ fun FeedbackSettingsDialog(
                 }
             }
         }
+    }
+
+    if (showChangelog) {
+        ChangelogDialog(
+            onDismiss = { showChangelog = false },
+            onRequestUpdate = {
+                showChangelog = false
+                onDismiss()
+                AppUpdater.openDialogForAvailable()
+            }
+        )
     }
 }
 

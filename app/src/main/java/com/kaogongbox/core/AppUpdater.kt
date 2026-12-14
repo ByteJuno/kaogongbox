@@ -31,6 +31,14 @@ data class ReleaseInfo(
     val sha256Hex: String?
 )
 
+data class ChangelogEntry(
+    val version: String,
+    val title: String,
+    val date: String,
+    val items: List<String>,
+    val isFromRemote: Boolean = false
+)
+
 object UpdateVersionComparator {
     fun normalize(raw: String): String {
         return raw.trim()
@@ -41,22 +49,30 @@ object UpdateVersionComparator {
             .trim()
     }
 
+    fun compare(a: String, b: String): Int {
+        val aParts = normalize(a).split('.').map { it.toIntOrNull() ?: 0 }
+        val bParts = normalize(b).split('.').map { it.toIntOrNull() ?: 0 }
+        val maxLen = maxOf(aParts.size, bParts.size)
+        for (i in 0 until maxLen) {
+            val av = aParts.getOrElse(i) { 0 }
+            val bv = bParts.getOrElse(i) { 0 }
+            if (av != bv) return av.compareTo(bv)
+        }
+        return 0
+    }
+
+    fun compareDesc(a: String, b: String): Int = compare(b, a)
+
     fun isNewer(remoteVersion: String, currentVersion: String): Boolean {
         val remoteParts = normalize(remoteVersion).split('.').map { it.toIntOrNull() ?: 0 }
-        val currentParts = normalize(currentVersion).split('.').map { it.toIntOrNull() ?: 0 }
         if (remoteParts.isEmpty() || remoteParts.all { it == 0 }) return false
-        val maxLen = maxOf(remoteParts.size, currentParts.size)
-        for (i in 0 until maxLen) {
-            val r = remoteParts.getOrElse(i) { 0 }
-            val c = currentParts.getOrElse(i) { 0 }
-            if (r > c) return true
-            if (r < c) return false
-        }
-        return false
+        return compare(remoteVersion, currentVersion) > 0
     }
 }
 
 object UpdateReleaseParser {
+    private val datePrefixRegex = Regex("""^\d{4}-\d{2}-\d{2}""")
+
     fun parseLatestReleaseJson(rawJson: String): ReleaseInfo? {
         return runCatching {
             val root = MiniJsonReader(rawJson).parseValue() as? Map<*, *> ?: return null
@@ -103,6 +119,148 @@ object UpdateReleaseParser {
                 sha256Hex = sha256Hex
             )
         }.getOrNull()
+    }
+
+    fun parseReleaseListJson(rawJson: String): List<ChangelogEntry> {
+        return runCatching {
+            val list = MiniJsonReader(rawJson).parseValue() as? List<*> ?: return emptyList()
+            val entries = mutableListOf<ChangelogEntry>()
+            for (rawItem in list) {
+                val item = rawItem as? Map<*, *> ?: continue
+                if (item["draft"] as? Boolean == true || item["prerelease"] as? Boolean == true) continue
+                val tagName = (item["tag_name"] as? String)?.trim().orEmpty()
+                val version = UpdateVersionComparator.normalize(tagName)
+                if (version.isBlank()) continue
+
+                val rawName = (item["name"] as? String)?.trim().orEmpty()
+                val title = cleanReleaseTitle(rawName, tagName, version)
+                val rawDate = (item["published_at"] as? String)?.trim().orEmpty()
+                    .ifBlank { (item["created_at"] as? String)?.trim().orEmpty() }
+                val date = datePrefixRegex.find(rawDate)?.value.orEmpty()
+                val body = (item["body"] as? String).orEmpty()
+                val items = parseReleaseBodyItems(body)
+
+                entries.add(
+                    ChangelogEntry(
+                        version = version,
+                        title = title,
+                        date = date,
+                        items = items,
+                        isFromRemote = true
+                    )
+                )
+            }
+            entries.sortedWith { a, b -> UpdateVersionComparator.compareDesc(a.version, b.version) }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun cleanReleaseTitle(rawName: String, tagName: String, version: String): String {
+        if (rawName.isBlank()) return "版本 v$version"
+        val cleaned = rawName
+            .removePrefix(tagName)
+            .removePrefix("v$version")
+            .removePrefix("V$version")
+            .removePrefix(version)
+            .trimStart(' ', '—', '-', ':', '：', '·')
+            .trim()
+        return cleaned.ifBlank { "版本 v$version" }
+    }
+
+    private fun parseReleaseBodyItems(body: String): List<String> {
+        val rawLines = body.lines().map { it.trim() }
+        val bulletLines = mutableListOf<String>()
+        val fallbackLines = mutableListOf<String>()
+        for (line in rawLines) {
+            if (line.isBlank() || line.startsWith("#") || line == "---" || line == "***") continue
+            val isBullet = line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ")
+            if (isBullet) {
+                val stripped = line.drop(2).replace("**", "").trim()
+                if (stripped.isNotBlank()) bulletLines.add(stripped)
+            } else {
+                val cleaned = line.replace("**", "").trim()
+                if (cleaned.isNotBlank()) fallbackLines.add(cleaned)
+            }
+        }
+        return when {
+            bulletLines.isNotEmpty() -> bulletLines
+            fallbackLines.isNotEmpty() -> fallbackLines
+            else -> listOf("常规优化与体验改进")
+        }
+    }
+}
+
+object AppChangelog {
+    val builtInEntries: List<ChangelogEntry> = listOf(
+        ChangelogEntry(
+            version = "2.2.0",
+            title = "应用版本新增更新记录",
+            date = "2026-12-14",
+            items = listOf(
+                "反馈设置 → 应用版本新增「更新记录」，随时查看每个版本更新了什么",
+                "离线内置全部历史版本日志，联网时自动同步并合并 GitHub 最新 Release 记录",
+                "版本卡片标注「当前版本」与「有新版本」，发现新版时可一键跳转更新"
+            )
+        ),
+        ChangelogEntry(
+            version = "2.1.0",
+            title = "消除顺序识别不熟项 · 真推导口诀 · 题目回看",
+            date = "2026-12-14",
+            items = listOf(
+                "重写全部 38 组百化分与平方记忆法，改用凑 20 法、20 倒推 0.3、折半链、夹心中值法等真正可推导的心算技巧",
+                "配错速记弹窗新增「大小区分」提示，直接对比误选与目标分母",
+                "新增消除顺序与停顿感知：自动识别留到最后靠排除消掉或思考较久的生疏项，加入巩固队列并在结算页单独提醒",
+                "成语与速算解析弹窗支持点击外部「回看本题」，底部新增「← 上一题 / 看解析 / 下一题 →」自由回看且自动暂停计时"
+            )
+        ),
+        ChangelogEntry(
+            version = "2.0.0",
+            title = "5 款考公小游戏上线 · 应用内检查更新",
+            date = "2026-12-14",
+            items = listOf(
+                "新增 4 款考公速记小游戏：平方立方消消乐、高频资料公式、高频易混成语、速算与倍数秒杀",
+                "首页新增科目分类筛选（全部 / 资料 / 数量 / 言语），快速切换备考模块",
+                "新增应用内检查更新：支持自动与手动检查 GitHub Releases、SHA-256 校验并调起系统安装器升级"
+            )
+        ),
+        ChangelogEntry(
+            version = "1.1.0",
+            title = "打卡热力图 · 错题多推巩固 · 记忆口诀指导",
+            date = "2026-12-14",
+            items = listOf(
+                "首页新增近 13 周马卡龙绿阶打卡热力图，统计连续打卡天数与累计局数，点击格子可查看当日完成局数",
+                "新增错题多推巩固队列：配错自动再推 3 局、用提示再推 2 局，新局无失误逐局移出",
+                "配错时即时弹出速记指导卡片，第一时间理清易混点"
+            )
+        ),
+        ChangelogEntry(
+            version = "1.0.0",
+            title = "考公小盒 · 百化分消消乐首发",
+            date = "2026-12-14",
+            items = listOf(
+                "上线「百化分消消乐」4×6 卡片配对游戏，覆盖 38 组高频整数与小数分母百化分",
+                "支持全部混合、基础整数、高频小数、弱项巩固 4 种练习模式，随时可查完整对照表",
+                "内置离线 PCM 合成木鱼与五声音阶音效、柔和震动反馈及马卡龙护眼配色"
+            )
+        )
+    )
+
+    fun merge(builtIn: List<ChangelogEntry>, remote: List<ChangelogEntry>): List<ChangelogEntry> {
+        val mergedByVersion = linkedMapOf<String, ChangelogEntry>()
+        for (entry in builtIn) {
+            val norm = UpdateVersionComparator.normalize(entry.version)
+            if (norm.isNotBlank() && !mergedByVersion.containsKey(norm)) {
+                mergedByVersion[norm] = entry.copy(version = norm)
+            }
+        }
+        for (entry in remote) {
+            val norm = UpdateVersionComparator.normalize(entry.version)
+            if (norm.isNotBlank() && !mergedByVersion.containsKey(norm)) {
+                mergedByVersion[norm] = entry.copy(version = norm)
+            }
+        }
+        return mergedByVersion.values.sortedWith { a, b ->
+            UpdateVersionComparator.compareDesc(a.version, b.version)
+        }
     }
 }
 
@@ -274,13 +432,15 @@ sealed class UpdateUiState {
  */
 object AppUpdater {
     const val LATEST_RELEASE_API = "https://api.github.com/repos/ByteJuno/kaogongbox/releases/latest"
+    const val RELEASES_LIST_API = "https://api.github.com/repos/ByteJuno/kaogongbox/releases?per_page=20"
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
+    private val changelogExecutor = Executors.newSingleThreadExecutor()
     private val downloadCancelled = AtomicBoolean(false)
     private var hasRunStartupCheck = false
 
-    var currentVersionName by mutableStateOf("2.0.0")
+    var currentVersionName by mutableStateOf("2.2.0")
         private set
 
     var availableRelease by mutableStateOf<ReleaseInfo?>(null)
@@ -295,6 +455,15 @@ object AppUpdater {
     var lastManualCheckMessage by mutableStateOf<String?>(null)
         private set
 
+    var changelogEntries by mutableStateOf(AppChangelog.builtInEntries)
+        private set
+
+    var isLoadingChangelog by mutableStateOf(false)
+        private set
+
+    var changelogSyncHint by mutableStateOf<String?>(null)
+        private set
+
     fun init(context: Context) {
         val pkgName = context.packageName
         val ver = runCatching {
@@ -307,9 +476,33 @@ object AppUpdater {
             } else {
                 context.packageManager.getPackageInfo(pkgName, 0)
             }
-            info.versionName ?: "2.0.0"
-        }.getOrDefault("2.0.0")
+            info.versionName ?: "2.2.0"
+        }.getOrDefault("2.2.0")
         currentVersionName = UpdateVersionComparator.normalize(ver)
+    }
+
+    fun refreshChangelog() {
+        if (isLoadingChangelog) return
+        isLoadingChangelog = true
+        changelogSyncHint = "同步远端记录中..."
+
+        changelogExecutor.execute {
+            val result = runCatching {
+                val jsonText = fetchText(RELEASES_LIST_API)
+                UpdateReleaseParser.parseReleaseListJson(jsonText)
+            }
+
+            mainHandler.post {
+                isLoadingChangelog = false
+                val remote = result.getOrNull()
+                if (result.isSuccess && !remote.isNullOrEmpty()) {
+                    changelogEntries = AppChangelog.merge(AppChangelog.builtInEntries, remote)
+                    changelogSyncHint = "已同步最新记录"
+                } else {
+                    changelogSyncHint = "离线内置记录"
+                }
+            }
+        }
     }
 
     fun checkOnceOnStartup(context: Context) {
