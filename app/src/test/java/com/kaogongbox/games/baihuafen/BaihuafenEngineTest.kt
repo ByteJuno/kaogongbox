@@ -45,6 +45,9 @@ class BaihuafenEngineTest {
         engine.onTileTap(pctTile.tileId, 400L)
         val outcome = engine.onTileTap(wrongFracTile.tileId, 1100L)
         assertTrue(outcome is TapOutcome.Mismatched)
+        val mismatched = outcome as TapOutcome.Mismatched
+        assertEquals(pctTile.pair.id, mismatched.firstPair.id)
+        assertEquals(wrongFracTile.pair.id, mismatched.secondPair.id)
         assertEquals(1, engine.state.mistakesCount)
         assertEquals(0, engine.state.combo)
         assertTrue(pctTile.pair.id in engine.state.roundWeakPairIds)
@@ -56,6 +59,13 @@ class BaihuafenEngineTest {
 
         engine.clearTransientError()
         assertTrue(engine.state.errorTileIds.isEmpty())
+
+        // Matching a pair that was previously missed in this round reports wasCleanInRound = false
+        val pctPartner = engine.state.tiles.first { it.kind == TileKind.PERCENT && it.pair.id == pctTile.pair.id }
+        val fracPartner = engine.state.tiles.first { it.kind == TileKind.FRACTION && it.pair.id == pctTile.pair.id }
+        engine.onTileTap(pctPartner.tileId, 1400L)
+        val dirtyMatch = engine.onTileTap(fracPartner.tileId, 1800L) as TapOutcome.Matched
+        assertFalse(dirtyMatch.wasCleanInRound)
     }
 
     @Test
@@ -93,6 +103,7 @@ class BaihuafenEngineTest {
             assertTrue(outcome is TapOutcome.Matched)
             val matched = outcome as TapOutcome.Matched
             assertEquals(index + 1, matched.combo)
+            assertTrue(matched.wasCleanInRound)
             assertEquals(index == pairIds.lastIndex, matched.completed)
             engine.clearTransientMatchFlash()
             elapsed += 500L

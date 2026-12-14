@@ -64,7 +64,10 @@ fun ReferenceTableDialog(
     val weakPairs = remember(statsMap) {
         BaihuafenData.allPairs
             .filter { WeaknessCalculator.isWeak(statsMap[it.id] ?: PairStat(it.id)) }
-            .sortedByDescending { WeaknessCalculator.weaknessScore(statsMap[it.id] ?: PairStat(it.id)) }
+            .sortedWith(
+                compareByDescending<BaihuafenPair> { (statsMap[it.id] ?: PairStat(it.id)).pendingReviews }
+                    .thenByDescending { WeaknessCalculator.weaknessScore(statsMap[it.id] ?: PairStat(it.id)) }
+            )
     }
 
     val visiblePairs = when (filter) {
@@ -290,25 +293,56 @@ private fun ReferencePairRow(
             Spacer(modifier = Modifier.width(10.dp))
 
             Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(5.dp),
+                        color = BoxColors.AccentIndigoSoft
+                    ) {
+                        Text(
+                            text = pair.mnemonicTag,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BoxColors.AccentIndigo,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                    Text(
+                        text = pair.group.label,
+                        fontSize = 10.sp,
+                        color = BoxColors.InkSecondary
+                    )
+                }
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
-                    text = pair.memoryTip,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Medium,
+                    text = pair.memoryGuide,
+                    fontSize = 12.sp,
                     color = BoxColors.InkPrimary,
-                    maxLines = 1,
+                    lineHeight = 16.sp,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = pair.group.label,
-                    fontSize = 10.5.sp,
-                    color = BoxColors.InkSecondary
                 )
             }
 
             Spacer(modifier = Modifier.width(6.dp))
 
             when {
+                stat.pendingReviews > 0 -> {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = BoxColors.AccentRoseSoft
+                    ) {
+                        Text(
+                            text = "再推${stat.pendingReviews}局",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BoxColors.AccentRoseText,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                        )
+                    }
+                }
                 isWeak -> {
                     Surface(
                         shape = RoundedCornerShape(8.dp),

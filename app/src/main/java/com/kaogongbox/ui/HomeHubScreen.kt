@@ -51,6 +51,7 @@ fun HomeHubScreen(
 ) {
     // Observe revisions so returning from a game updates stats immediately
     val dailyStats = BoxStorage.dailyStats
+    val dailyHistory = BoxStorage.dailyHistory
     @Suppress("UNUSED_VARIABLE")
     val statsRev = BaihuafenStatsStore.statsRevision
     var showSettings by remember { mutableStateOf(false) }
@@ -102,37 +103,11 @@ fun HomeHubScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Daily study bar
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = BoxColors.SurfaceWhite,
-            border = BorderStroke(1.dp, BoxColors.HairlineBorder)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 13.dp, horizontal = 12.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StatCell(value = "${dailyStats.todayRounds}", unit = "局", label = "今日完成")
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(28.dp)
-                        .background(BoxColors.HairlineBorder)
-                )
-                StatCell(value = "${dailyStats.streakDays}", unit = "天", label = "连续打卡")
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(28.dp)
-                        .background(BoxColors.HairlineBorder)
-                )
-                StatCell(value = "${dailyStats.totalRounds}", unit = "局", label = "累计练习")
-            }
-        }
+        // Unified study stats & 13-week check-in heatmap
+        CheckInHeatmapCard(
+            dailyStats = dailyStats,
+            dailyHistory = dailyHistory
+        )
 
         Spacer(modifier = Modifier.height(20.dp))
 
@@ -226,33 +201,6 @@ fun HomeHubScreen(
     }
 }
 
-@Composable
-private fun StatCell(value: String, unit: String, label: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                text = value,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = BoxColors.InkPrimary
-            )
-            Spacer(modifier = Modifier.width(2.dp))
-            Text(
-                text = unit,
-                fontSize = 11.sp,
-                color = BoxColors.InkSecondary,
-                modifier = Modifier.padding(bottom = 2.dp)
-            )
-        }
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            color = BoxColors.InkSecondary
-        )
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GameHeroCard(
@@ -299,7 +247,8 @@ private fun GameHeroCard(
                             )
                         }
                         if (summary.badgeText != null) {
-                            val hasWeak = summary.badgeText.startsWith("弱项")
+                            val hasWeak = summary.badgeText.startsWith("弱项") ||
+                                summary.badgeText.startsWith("待巩固")
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
                                 color = if (hasWeak) BoxColors.AccentRoseSoft else BoxColors.SuccessBg

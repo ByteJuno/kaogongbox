@@ -71,4 +71,78 @@ class WeaknessStoreTest {
         assertTrue("dec_2_7" in pickedIds)
         assertTrue("dec_8_5" in pickedIds)
     }
+
+    @Test
+    fun pendingReviewsIncrementCapAndOnlyDecrementWhenCleanInRound() {
+        var stat = PairStat("dec_2_7")
+        stat = WeaknessCalculator.recordMistake(stat, nowMs = 1000L)
+        assertEquals(3, stat.pendingReviews)
+
+        stat = WeaknessCalculator.recordHint(stat, nowMs = 2000L)
+        assertEquals(5, stat.pendingReviews) // capped at MAX_PENDING_REVIEWS=5
+
+        // Matching within the same dirty round must NOT decrement pendingReviews
+        stat = WeaknessCalculator.recordCorrectMatch(
+            stat = stat,
+            reactionMs = 1200L,
+            nowMs = 3000L,
+            cleanInRound = false
+        )
+        assertEquals(5, stat.pendingReviews)
+
+        // Matching cleanly in subsequent rounds decrements by 1 each round
+        repeat(5) { idx ->
+            stat = WeaknessCalculator.recordCorrectMatch(
+                stat = stat,
+                reactionMs = 1200L,
+                nowMs = 4000L + idx * 1000L,
+                cleanInRound = true
+            )
+        }
+        assertEquals(0, stat.pendingReviews)
+    }
+
+    @Test
+    fun pendingReviewsAreDeterministicallyPushedAcrossAllModes() {
+        val stats = mapOf(
+            "int_17" to PairStat("int_17", mistakes = 1, pendingReviews = 3),
+            "dec_2_7" to PairStat("dec_2_7", mistakes = 1, pendingReviews = 3),
+            "dec_8_5" to PairStat("dec_8_5", hints = 1, pendingReviews = 2)
+        )
+
+        val allSelection = WeaknessCalculator.selectPairsForRound(
+            mode = PracticeMode.ALL,
+            allPairs = BaihuafenData.allPairs,
+            statsMap = stats,
+            count = 12,
+            random = Random(9)
+        )
+        val allIds = allSelection.pairs.map { it.id }.toSet()
+        assertEquals(3, allSelection.reviewPushCount)
+        assertTrue("int_17" in allIds)
+        assertTrue("dec_2_7" in allIds)
+        assertTrue("dec_8_5" in allIds)
+
+        val intSelection = WeaknessCalculator.selectPairsForRound(
+            mode = PracticeMode.INTEGER,
+            allPairs = BaihuafenData.allPairs,
+            statsMap = stats,
+            count = 12,
+            random = Random(10)
+        )
+        assertEquals(1, intSelection.reviewPushCount)
+        assertTrue("int_17" in intSelection.pairs.map { it.id })
+
+        val decSelection = WeaknessCalculator.selectPairsForRound(
+            mode = PracticeMode.DECIMAL,
+            allPairs = BaihuafenData.allPairs,
+            statsMap = stats,
+            count = 12,
+            random = Random(11)
+        )
+        assertEquals(2, decSelection.reviewPushCount)
+        val decIds = decSelection.pairs.map { it.id }.toSet()
+        assertTrue("dec_2_7" in decIds)
+        assertTrue("dec_8_5" in decIds)
+    }
 }

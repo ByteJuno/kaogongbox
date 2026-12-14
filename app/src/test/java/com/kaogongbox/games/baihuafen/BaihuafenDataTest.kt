@@ -50,4 +50,12 @@ class BaihuafenDataTest {
             assertTrue("Missing reference fraction $f", f in actualFractions)
         }
     }
+
+    @Test
+    fun everyPairHasActionableMnemonicTagAndGuide() {
+        for (pair in BaihuafenData.allPairs) {
+            assertTrue("Blank mnemonicTag for ${pair.id}", pair.mnemonicTag.isNotBlank())
+            assertTrue("Short memoryGuide for ${pair.id}: ${pair.memoryGuide}", pair.memoryGuide.length >= 8)
+        }
+    }
 }

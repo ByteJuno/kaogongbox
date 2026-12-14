@@ -29,6 +29,7 @@ data class GameState(
     val maxCombo: Int = 0,
     val roundWeakPairIds: Set<String> = emptySet(),
     val weakIncludedCount: Int = 0,
+    val reviewPushCount: Int = 0,
     val isCompleted: Boolean = false
 ) {
     val accuracyPercent: Int
@@ -47,12 +48,15 @@ sealed class TapOutcome {
         val tileIds: Set<String>,
         val combo: Int,
         val reactionMs: Long,
+        val wasCleanInRound: Boolean,
         val completed: Boolean
     ) : TapOutcome()
 
     data class Mismatched(
         val tileIds: Set<String>,
-        val pairIds: Set<String>
+        val pairIds: Set<String>,
+        val firstPair: BaihuafenPair,
+        val secondPair: BaihuafenPair
     ) : TapOutcome()
 }
 
@@ -106,7 +110,8 @@ class BaihuafenEngine(
             mode = mode,
             tiles = rawTiles,
             totalPairs = selection.pairs.size,
-            weakIncludedCount = selection.weakCount
+            weakIncludedCount = selection.weakCount,
+            reviewPushCount = selection.reviewPushCount
         )
     }
 
@@ -152,6 +157,7 @@ class BaihuafenEngine(
             val completed = newMatchedCount >= state.totalPairs
             val reactionMs = (currentElapsedMs - lastMatchElapsedMs).coerceAtLeast(300L)
             lastMatchElapsedMs = currentElapsedMs
+            val wasCleanInRound = matchedPairId !in state.roundWeakPairIds
 
             val updatedTiles = state.tiles.map { tile ->
                 if (tile.tileId in matchedIds) tile.copy(cleared = true) else tile
@@ -171,6 +177,7 @@ class BaihuafenEngine(
                 tileIds = matchedIds,
                 combo = newCombo,
                 reactionMs = reactionMs,
+                wasCleanInRound = wasCleanInRound,
                 completed = completed
             )
         } else {
@@ -185,7 +192,9 @@ class BaihuafenEngine(
             )
             return TapOutcome.Mismatched(
                 tileIds = errorIds,
-                pairIds = weakIds
+                pairIds = weakIds,
+                firstPair = selected.pair,
+                secondPair = tapped.pair
             )
         }
     }

@@ -15,27 +15,36 @@ data class PairStat(
     val hints: Int = 0,
     val avgMatchMs: Long = 0L,
     val mistakeStreak: Int = 0,
-    val lastPracticedAt: Long = 0L
+    val lastPracticedAt: Long = 0L,
+    val pendingReviews: Int = 0
 )
 
 data class RoundSelection(
     val pairs: List<BaihuafenPair>,
     val weakCount: Int,
-    val reviewFillCount: Int
+    val reviewFillCount: Int,
+    val reviewPushCount: Int = 0
 )
 
 /**
- * Pure Kotlin weakness scoring, EMA reaction tracking, and weighted round selection.
+ * Pure Kotlin weakness scoring, EMA reaction tracking, and deterministic review-push selection.
  * Kept Android-free so it can be thoroughly unit tested on JVM.
  */
 object WeaknessCalculator {
     const val WEAK_THRESHOLD = 3.0
+    const val MISTAKE_REVIEW_PUSH = 3
+    const val HINT_REVIEW_PUSH = 2
+    const val MAX_PENDING_REVIEWS = 5
+    const val MAX_GUARANTEED_IN_STANDARD_MODE = 6
 
     fun weaknessScore(stat: PairStat): Double {
-        if (stat.attempts == 0 && stat.mistakes == 0 && stat.hints == 0) return 0.0
+        if (stat.attempts == 0 && stat.mistakes == 0 && stat.hints == 0 && stat.pendingReviews == 0) {
+            return 0.0
+        }
         val slowPenalty = ((stat.avgMatchMs - 3500L).coerceAtLeast(0L) / 1000.0).coerceAtMost(6.0)
         val masteryBonus = if (
             stat.mistakeStreak == 0 &&
+            stat.pendingReviews == 0 &&
             stat.attempts >= 3 &&
             stat.avgMatchMs in 1L..2500L
         ) {
@@ -46,14 +55,21 @@ object WeaknessCalculator {
         val raw = stat.mistakes * 3.0 +
             stat.hints * 2.5 +
             stat.mistakeStreak * 4.0 +
+            stat.pendingReviews * 2.5 +
             slowPenalty -
             masteryBonus
         return raw.coerceAtLeast(0.0)
     }
 
-    fun isWeak(stat: PairStat): Boolean = weaknessScore(stat) >= WEAK_THRESHOLD
+    fun isWeak(stat: PairStat): Boolean =
+        stat.pendingReviews > 0 || weaknessScore(stat) >= WEAK_THRESHOLD
 
-    fun recordCorrectMatch(stat: PairStat, reactionMs: Long, nowMs: Long): PairStat {
+    fun recordCorrectMatch(
+        stat: PairStat,
+        reactionMs: Long,
+        nowMs: Long,
+        cleanInRound: Boolean = true
+    ): PairStat {
         val clampedReaction = reactionMs.coerceIn(300L, 15000L)
         val nextAvg = if (stat.avgMatchMs <= 0L) {
             clampedReaction
@@ -61,11 +77,17 @@ object WeaknessCalculator {
             ((stat.avgMatchMs * 7 + clampedReaction * 3) / 10)
         }
         val streakDecay = if (clampedReaction < 2500L) 2 else 1
+        val nextPending = if (cleanInRound) {
+            (stat.pendingReviews - 1).coerceAtLeast(0)
+        } else {
+            stat.pendingReviews
+        }
         return stat.copy(
             attempts = stat.attempts + 1,
             avgMatchMs = nextAvg,
             mistakeStreak = (stat.mistakeStreak - streakDecay).coerceAtLeast(0),
-            lastPracticedAt = nowMs
+            lastPracticedAt = nowMs,
+            pendingReviews = nextPending
         )
     }
 
@@ -73,7 +95,8 @@ object WeaknessCalculator {
         return stat.copy(
             mistakes = stat.mistakes + 1,
             mistakeStreak = (stat.mistakeStreak + 1).coerceAtMost(5),
-            lastPracticedAt = nowMs
+            lastPracticedAt = nowMs,
+            pendingReviews = (stat.pendingReviews + MISTAKE_REVIEW_PUSH).coerceAtMost(MAX_PENDING_REVIEWS)
         )
     }
 
@@ -81,7 +104,8 @@ object WeaknessCalculator {
         return stat.copy(
             hints = stat.hints + 1,
             mistakeStreak = (stat.mistakeStreak + 1).coerceAtMost(5),
-            lastPracticedAt = nowMs
+            lastPracticedAt = nowMs,
+            pendingReviews = (stat.pendingReviews + HINT_REVIEW_PUSH).coerceAtMost(MAX_PENDING_REVIEWS)
         )
     }
 
@@ -95,52 +119,83 @@ object WeaknessCalculator {
         return when (mode) {
             PracticeMode.INTEGER -> {
                 val pool = allPairs.filter { it.group == PairGroup.INTEGER }
-                val picked = weightedSample(pool, statsMap, count, random)
+                val pushed = pickPendingReviews(pool, statsMap, minOf(count, MAX_GUARANTEED_IN_STANDARD_MODE), random)
+                val pushedIds = pushed.mapTo(mutableSetOf()) { it.id }
+                val remainingPool = pool.filter { it.id !in pushedIds }
+                val filled = weightedSample(remainingPool, statsMap, (count - pushed.size).coerceAtLeast(0), random)
+                val picked = (pushed + filled).shuffled(random)
                 val weakCount = picked.count { isWeak(statsMap[it.id] ?: PairStat(it.id)) }
-                RoundSelection(picked, weakCount, 0)
+                RoundSelection(picked, weakCount, 0, pushed.size)
             }
 
             PracticeMode.DECIMAL -> {
                 val pool = allPairs.filter { it.group == PairGroup.DECIMAL }
-                val picked = weightedSample(pool, statsMap, count, random)
+                val pushed = pickPendingReviews(pool, statsMap, minOf(count, MAX_GUARANTEED_IN_STANDARD_MODE), random)
+                val pushedIds = pushed.mapTo(mutableSetOf()) { it.id }
+                val remainingPool = pool.filter { it.id !in pushedIds }
+                val filled = weightedSample(remainingPool, statsMap, (count - pushed.size).coerceAtLeast(0), random)
+                val picked = (pushed + filled).shuffled(random)
                 val weakCount = picked.count { isWeak(statsMap[it.id] ?: PairStat(it.id)) }
-                RoundSelection(picked, weakCount, 0)
+                RoundSelection(picked, weakCount, 0, pushed.size)
             }
 
             PracticeMode.ALL -> {
-                val intPool = allPairs.filter { it.group == PairGroup.INTEGER }
-                val decPool = allPairs.filter { it.group == PairGroup.DECIMAL }
-                val intTarget = (count + 1) / 2 // 6 when count=12, balanced with decimal
-                val decTarget = count - intTarget
-                val picked = (
-                    weightedSample(intPool, statsMap, intTarget, random) +
-                        weightedSample(decPool, statsMap, decTarget, random)
-                    ).shuffled(random)
+                // Deterministically push up to 6 pending review pairs across BOTH groups first
+                val pushed = pickPendingReviews(allPairs, statsMap, minOf(count, MAX_GUARANTEED_IN_STANDARD_MODE), random)
+                val pushedIds = pushed.mapTo(mutableSetOf()) { it.id }
+                val pushedInt = pushed.count { it.group == PairGroup.INTEGER }
+                val pushedDec = pushed.size - pushedInt
+
+                val targetIntTotal = (count + 1) / 2
+                val targetDecTotal = count - targetIntTotal
+                val needInt = (targetIntTotal - pushedInt).coerceAtLeast(0)
+                val needDec = (targetDecTotal - pushedDec).coerceAtLeast(0)
+
+                val intPool = allPairs.filter { it.group == PairGroup.INTEGER && it.id !in pushedIds }
+                val decPool = allPairs.filter { it.group == PairGroup.DECIMAL && it.id !in pushedIds }
+
+                val sampledInt = weightedSample(intPool, statsMap, needInt, random)
+                val sampledDec = weightedSample(decPool, statsMap, needDec, random)
+                val combined = (pushed + sampledInt + sampledDec).toMutableList()
+
+                if (combined.size < count) {
+                    val usedIds = combined.mapTo(mutableSetOf()) { it.id }
+                    val leftovers = allPairs.filter { it.id !in usedIds }
+                    combined.addAll(weightedSample(leftovers, statsMap, count - combined.size, random))
+                }
+
+                val picked = combined.take(count).shuffled(random)
                 val weakCount = picked.count { isWeak(statsMap[it.id] ?: PairStat(it.id)) }
-                RoundSelection(picked, weakCount, 0)
+                RoundSelection(picked, weakCount, 0, pushed.size)
             }
 
             PracticeMode.WEAKNESS -> {
-                val scored = allPairs.map { pair ->
-                    val stat = statsMap[pair.id] ?: PairStat(pair.id)
-                    Triple(pair, stat, weaknessScore(stat))
-                }
-                val weakCandidates = scored
-                    .filter { it.third >= WEAK_THRESHOLD }
+                val pushed = pickPendingReviews(allPairs, statsMap, count, random)
+                val pushedIds = pushed.mapTo(mutableSetOf()) { it.id }
+
+                val scoredRemaining = allPairs
+                    .filter { it.id !in pushedIds }
+                    .map { pair ->
+                        val stat = statsMap[pair.id] ?: PairStat(pair.id)
+                        Triple(pair, stat, weaknessScore(stat))
+                    }
+
+                val extraWeak = scoredRemaining
+                    .filter { isWeak(it.second) }
                     .sortedWith(
                         compareByDescending<Triple<BaihuafenPair, PairStat, Double>> {
                             (it.third / 2.0).toInt()
                         }.thenBy { random.nextDouble() }
                     )
                     .map { it.first }
-                    .take(count)
+                    .take((count - pushed.size).coerceAtLeast(0))
 
-                val picked = weakCandidates.toMutableList()
+                val picked = (pushed + extraWeak).toMutableList()
                 val weakCount = picked.size
                 var fillCount = 0
                 if (picked.size < count) {
                     val usedIds = picked.mapTo(mutableSetOf()) { it.id }
-                    val fillCandidates = scored
+                    val fillCandidates = scoredRemaining
                         .filter { it.first.id !in usedIds }
                         .sortedWith(
                             compareBy<Triple<BaihuafenPair, PairStat, Double>> { it.second.attempts }
@@ -152,9 +207,28 @@ object WeaknessCalculator {
                     fillCount = fillCandidates.size
                     picked.addAll(fillCandidates)
                 }
-                RoundSelection(picked.shuffled(random), weakCount, fillCount)
+                RoundSelection(picked.shuffled(random), weakCount, fillCount, pushed.size)
             }
         }
+    }
+
+    private fun pickPendingReviews(
+        pool: List<BaihuafenPair>,
+        statsMap: Map<String, PairStat>,
+        limit: Int,
+        random: Random
+    ): List<BaihuafenPair> {
+        if (limit <= 0) return emptyList()
+        return pool
+            .map { pair -> pair to (statsMap[pair.id] ?: PairStat(pair.id)) }
+            .filter { it.second.pendingReviews > 0 }
+            .sortedWith(
+                compareByDescending<Pair<BaihuafenPair, PairStat>> { it.second.pendingReviews }
+                    .thenByDescending { weaknessScore(it.second) }
+                    .thenBy { random.nextDouble() }
+            )
+            .map { it.first }
+            .take(limit)
     }
 
     private fun weightedSample(
@@ -163,6 +237,7 @@ object WeaknessCalculator {
         count: Int,
         random: Random
     ): List<BaihuafenPair> {
+        if (count <= 0 || pool.isEmpty()) return emptyList()
         if (pool.size <= count) return pool.shuffled(random)
         val remaining = pool.toMutableList()
         val picked = ArrayList<BaihuafenPair>(count)
@@ -224,7 +299,8 @@ object BaihuafenStatsStore {
                         hints = obj.optInt("hints", 0),
                         avgMatchMs = obj.optLong("avgMatchMs", 0L),
                         mistakeStreak = obj.optInt("mistakeStreak", 0),
-                        lastPracticedAt = obj.optLong("lastPracticedAt", 0L)
+                        lastPracticedAt = obj.optLong("lastPracticedAt", 0L),
+                        pendingReviews = obj.optInt("pendingReviews", 0)
                     )
                 }
             }
@@ -256,12 +332,26 @@ object BaihuafenStatsStore {
         WeaknessCalculator.isWeak(statFor(pair.id))
     }
 
+    fun pendingReviewPairCount(): Int = BaihuafenData.allPairs.count { pair ->
+        statFor(pair.id).pendingReviews > 0
+    }
+
     fun getBestTimeMs(mode: PracticeMode): Long? = bestTimesMs[mode.id]
 
     fun totalRounds(): Int = roundsCompleted
 
-    fun recordCorrectMatch(pairId: String, reactionMs: Long, nowMs: Long = System.currentTimeMillis()) {
-        val updated = WeaknessCalculator.recordCorrectMatch(statFor(pairId), reactionMs, nowMs)
+    fun recordCorrectMatch(
+        pairId: String,
+        reactionMs: Long,
+        cleanInRound: Boolean = true,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        val updated = WeaknessCalculator.recordCorrectMatch(
+            stat = statFor(pairId),
+            reactionMs = reactionMs,
+            nowMs = nowMs,
+            cleanInRound = cleanInRound
+        )
         statsMap[pairId] = updated
         persistPairStats()
         statsRevision++
@@ -321,6 +411,7 @@ object BaihuafenStatsStore {
                 put("avgMatchMs", stat.avgMatchMs)
                 put("mistakeStreak", stat.mistakeStreak)
                 put("lastPracticedAt", stat.lastPracticedAt)
+                put("pendingReviews", stat.pendingReviews)
             }
             root.put(pairId, obj)
         }

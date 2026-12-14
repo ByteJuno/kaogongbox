@@ -45,16 +45,21 @@ object GameRegistry {
             title = "百化分消消乐",
             subtitle = "4×6 配对速记 · 整数 & 高频小数分母",
             category = GameCategory.DATA_ANALYSIS,
-            tags = listOf("38组词条", "4种模式", "弱项追踪"),
+            tags = listOf("38组词条", "错题多推", "记忆口诀"),
             isAvailable = true,
             summaryProvider = {
                 val bestMs = BaihuafenStatsStore.getBestTimeMs(PracticeMode.ALL)
+                val pendingCount = BaihuafenStatsStore.pendingReviewPairCount()
                 val weakCount = BaihuafenStatsStore.weakPairCount()
                 val rounds = BaihuafenStatsStore.totalRounds()
                 MiniGameSummary(
                     primaryStat = if (bestMs != null) "最佳 ${formatMillisTenths(bestMs)}" else "尚未通关",
                     secondaryStat = if (rounds > 0) "已练 $rounds 局" else "每局 12 对",
-                    badgeText = if (weakCount > 0) "弱项 $weakCount 张" else "状态良好"
+                    badgeText = when {
+                        pendingCount > 0 -> "待巩固 $pendingCount 张"
+                        weakCount > 0 -> "弱项 $weakCount 张"
+                        else -> "状态良好"
+                    }
                 )
             },
             screen = { onBack ->

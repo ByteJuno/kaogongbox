@@ -65,6 +65,7 @@ import com.kaogongbox.core.BoxStorage
 import com.kaogongbox.core.FeedbackEngine
 import com.kaogongbox.core.formatMillisTenths
 import com.kaogongbox.games.baihuafen.BaihuafenEngine
+import com.kaogongbox.games.baihuafen.BaihuafenPair
 import com.kaogongbox.games.baihuafen.BaihuafenStatsStore
 import com.kaogongbox.games.baihuafen.BoardTile
 import com.kaogongbox.games.baihuafen.GameState
@@ -99,15 +100,20 @@ fun BaihuafenScreen(
     var showFeedbackSettings by remember { mutableStateOf(false) }
     var showCompleteDialog by remember { mutableStateOf(false) }
     var isNewBest by remember { mutableStateOf(false) }
+    var pendingCoachPairs by remember { mutableStateOf<List<BaihuafenPair>?>(null) }
+    var activeCoachPairs by remember { mutableStateOf<List<BaihuafenPair>?>(null) }
 
     val statsRevision = BaihuafenStatsStore.statsRevision
     val weakCount = remember(statsRevision) { BaihuafenStatsStore.weakPairCount() }
+    val pendingReviewCount = remember(statsRevision) { BaihuafenStatsStore.pendingReviewPairCount() }
 
     val isTimerRunning = !gameState.isCompleted &&
         !manualPaused &&
         !lifecyclePaused &&
         !showReferenceTable &&
-        !showFeedbackSettings
+        !showFeedbackSettings &&
+        pendingCoachPairs == null &&
+        activeCoachPairs == null
 
     // Monotonic elapsed timer
     LaunchedEffect(isTimerRunning) {
@@ -141,6 +147,10 @@ fun BaihuafenScreen(
             delay(380L)
             engine.clearTransientError()
             gameState = engine.state
+            pendingCoachPairs?.let { pairs ->
+                pendingCoachPairs = null
+                activeCoachPairs = pairs
+            }
         }
     }
 
@@ -157,6 +167,8 @@ fun BaihuafenScreen(
         manualPaused = false
         showCompleteDialog = false
         isNewBest = false
+        pendingCoachPairs = null
+        activeCoachPairs = null
         elapsedMs = 0L
         gameState = engine.startNewRound(
             mode = mode,
@@ -254,6 +266,19 @@ fun BaihuafenScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = BoxColors.HintText,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (gameState.reviewPushCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = BoxColors.AccentRoseSoft
+                        ) {
+                            Text(
+                                text = "本局推送错题 ${gameState.reviewPushCount} 张",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BoxColors.AccentRoseText,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     } else if (gameState.mode == PracticeMode.WEAKNESS && gameState.weakIncludedCount > 0) {
@@ -403,7 +428,11 @@ fun BaihuafenScreen(
                             FeedbackEngine.tap()
                         }
                         is TapOutcome.Matched -> {
-                            BaihuafenStatsStore.recordCorrectMatch(outcome.pairId, outcome.reactionMs)
+                            BaihuafenStatsStore.recordCorrectMatch(
+                                pairId = outcome.pairId,
+                                reactionMs = outcome.reactionMs,
+                                cleanInRound = outcome.wasCleanInRound
+                            )
                             if (outcome.completed) {
                                 FeedbackEngine.roundComplete()
                                 isNewBest = BaihuafenStatsStore.recordRoundResult(gameState.mode, elapsedMs)
@@ -414,6 +443,9 @@ fun BaihuafenScreen(
                         }
                         is TapOutcome.Mismatched -> {
                             outcome.pairIds.forEach { BaihuafenStatsStore.recordMistake(it) }
+                            if (BoxStorage.feedbackSettings.coachOnMistake) {
+                                pendingCoachPairs = listOf(outcome.firstPair, outcome.secondPair)
+                            }
                             FeedbackEngine.matchError()
                         }
                         TapOutcome.Ignored -> Unit
@@ -494,12 +526,30 @@ fun BaihuafenScreen(
         )
     }
 
+    if (activeCoachPairs != null) {
+        MistakeCoachDialog(
+            pairs = activeCoachPairs.orEmpty(),
+            onContinue = {
+                FeedbackEngine.tap()
+                activeCoachPairs = null
+            },
+            onDisableCoaching = {
+                FeedbackEngine.tap()
+                BoxStorage.updateFeedbackSettings(
+                    BoxStorage.feedbackSettings.copy(coachOnMistake = false)
+                )
+                activeCoachPairs = null
+            }
+        )
+    }
+
     if (showCompleteDialog) {
         RoundCompleteDialog(
             state = gameState,
             elapsedMs = elapsedMs,
             isNewBest = isNewBest,
             totalWeakCount = weakCount,
+            pendingReviewCount = pendingReviewCount,
             onPlayAgain = {
                 FeedbackEngine.tap()
                 startRound(gameState.mode)

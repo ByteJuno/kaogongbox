@@ -41,6 +41,14 @@ object BoxColors {
     val AccentIndigoSoft = Color(0xFFEEF0FF)
     val AccentRoseSoft = Color(0xFFFFECEE)
     val AccentRoseText = Color(0xFFC2415C)
+
+    // Check-in heatmap (sage / mint Macaron palette)
+    val HeatEmpty = Color(0xFFF1ECE4)
+    val HeatFuture = Color(0xFFF7F4EE)
+    val HeatL1 = Color(0xFFCDEEE0)
+    val HeatL2 = Color(0xFF86D9B7)
+    val HeatL3 = Color(0xFF3BB787)
+    val HeatL4 = Color(0xFF168A62)
 }
 
 private val BoxColorScheme = lightColorScheme(

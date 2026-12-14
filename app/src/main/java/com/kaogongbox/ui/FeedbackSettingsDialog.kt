@@ -105,6 +105,18 @@ fun FeedbackSettingsDialog(
                     }
                 )
 
+                HorizontalDivider(color = BoxColors.HairlineBorder.copy(alpha = 0.7f))
+
+                SettingSwitchRow(
+                    title = "错题速记指导",
+                    subtitle = "配错时自动暂停并展示记忆口诀，同时多推几局巩固",
+                    checked = settings.coachOnMistake,
+                    onCheckedChange = { enabled ->
+                        BoxStorage.updateFeedbackSettings(settings.copy(coachOnMistake = enabled))
+                        FeedbackEngine.tap()
+                    }
+                )
+
                 if (onResetBaihuafenStats != null) {
                     Spacer(modifier = Modifier.height(14.dp))
                     if (!confirmClear) {

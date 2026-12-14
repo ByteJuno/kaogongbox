@@ -3,14 +3,15 @@ package com.kaogongbox.games.baihuafen.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
@@ -28,16 +29,17 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.kaogongbox.core.formatMillisTenths
 import com.kaogongbox.games.baihuafen.BaihuafenData
+import com.kaogongbox.games.baihuafen.BaihuafenStatsStore
 import com.kaogongbox.games.baihuafen.GameState
 import com.kaogongbox.ui.BoxColors
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RoundCompleteDialog(
     state: GameState,
     elapsedMs: Long,
     isNewBest: Boolean,
     totalWeakCount: Int,
+    pendingReviewCount: Int,
     onPlayAgain: () -> Unit,
     onPracticeWeakness: () -> Unit,
     onBackToBox: () -> Unit
@@ -119,30 +121,22 @@ fun RoundCompleteDialog(
                     Spacer(modifier = Modifier.height(14.dp))
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            text = "本局易错 / 需巩固 (${roundWeakPairs.size})",
+                            text = "本局易错 / 怎么记 (${roundWeakPairs.size})",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = BoxColors.PercentText
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             for (pair in roundWeakPairs) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = BoxColors.PercentBg,
-                                    border = BorderStroke(1.dp, BoxColors.PercentBorder)
-                                ) {
-                                    Text(
-                                        text = "${pair.fractionText} ≈ ${pair.percentText}",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = BoxColors.InkPrimary,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
+                                val pendingCount = BaihuafenStatsStore.statFor(pair.id).pendingReviews
+                                CoachPairCard(pair = pair, pendingReviews = pendingCount)
                             }
                         }
                     }
@@ -162,7 +156,7 @@ fun RoundCompleteDialog(
                     Text("再来一局", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
 
-                if (totalWeakCount > 0) {
+                if (totalWeakCount > 0 || pendingReviewCount > 0) {
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedButton(
                         onClick = onPracticeWeakness,
@@ -173,7 +167,12 @@ fun RoundCompleteDialog(
                             contentColor = BoxColors.FractionText
                         )
                     ) {
-                        Text("专项练弱项 ($totalWeakCount 张)", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                        val weakLabel = if (pendingReviewCount > 0) {
+                            "专项巩固错题 ($pendingReviewCount 张待复习)"
+                        } else {
+                            "专项练弱项 ($totalWeakCount 张)"
+                        }
+                        Text(weakLabel, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
 

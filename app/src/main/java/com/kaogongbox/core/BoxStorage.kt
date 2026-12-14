@@ -11,7 +11,8 @@ import java.time.LocalDate
 data class FeedbackSettings(
     val soundEnabled: Boolean = true,
     val hapticEnabled: Boolean = true,
-    val comboEffectsEnabled: Boolean = true
+    val comboEffectsEnabled: Boolean = true,
+    val coachOnMistake: Boolean = true
 )
 
 data class DailyStudyStats(
@@ -30,6 +31,7 @@ object BoxStorage {
     private const val PREFS_NAME = "kaogongbox_prefs"
     private const val KEY_FEEDBACK_SETTINGS = "box_feedback_settings"
     private const val KEY_DAILY_STATS = "box_daily_stats"
+    private const val KEY_DAILY_HISTORY = "box_daily_history"
 
     private lateinit var prefs: SharedPreferences
 
@@ -39,11 +41,20 @@ object BoxStorage {
     var dailyStats by mutableStateOf(DailyStudyStats())
         private set
 
+    var dailyHistory by mutableStateOf<Map<String, Int>>(emptyMap())
+        private set
+
     fun init(context: Context) {
         if (::prefs.isInitialized) return
         prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         feedbackSettings = loadFeedbackSettings()
         dailyStats = refreshDailyStatsForToday(loadDailyStats())
+        val loadedHistory = loadDailyHistory().toMutableMap()
+        if (loadedHistory.isEmpty() && dailyStats.todayRounds > 0 && dailyStats.todayDate.isNotBlank()) {
+            loadedHistory[dailyStats.todayDate] = dailyStats.todayRounds
+            saveDailyHistory(loadedHistory)
+        }
+        dailyHistory = loadedHistory
     }
 
     fun updateFeedbackSettings(updated: FeedbackSettings) {
@@ -52,6 +63,7 @@ object BoxStorage {
             put("soundEnabled", updated.soundEnabled)
             put("hapticEnabled", updated.hapticEnabled)
             put("comboEffectsEnabled", updated.comboEffectsEnabled)
+            put("coachOnMistake", updated.coachOnMistake)
         }
         prefs.edit().putString(KEY_FEEDBACK_SETTINGS, json.toString()).apply()
     }
@@ -74,6 +86,16 @@ object BoxStorage {
         )
         dailyStats = next
         saveDailyStats(next)
+
+        val cutoff = today.minusDays(365)
+        val updatedHistory = loadDailyHistory()
+            .filterKeys { dateStr ->
+                runCatching { !LocalDate.parse(dateStr).isBefore(cutoff) }.getOrDefault(false)
+            }
+            .toMutableMap()
+        updatedHistory[todayStr] = (updatedHistory[todayStr] ?: 0) + 1
+        dailyHistory = updatedHistory
+        saveDailyHistory(updatedHistory)
     }
 
     fun getGameString(gameId: String, key: String): String? {
@@ -97,7 +119,8 @@ object BoxStorage {
             FeedbackSettings(
                 soundEnabled = json.optBoolean("soundEnabled", true),
                 hapticEnabled = json.optBoolean("hapticEnabled", true),
-                comboEffectsEnabled = json.optBoolean("comboEffectsEnabled", true)
+                comboEffectsEnabled = json.optBoolean("comboEffectsEnabled", true),
+                coachOnMistake = json.optBoolean("coachOnMistake", true)
             )
         }.getOrDefault(FeedbackSettings())
     }
@@ -143,5 +166,28 @@ object BoxStorage {
             put("lastPlayedDate", stats.lastPlayedDate)
         }
         prefs.edit().putString(KEY_DAILY_STATS, json.toString()).apply()
+    }
+
+    private fun loadDailyHistory(): Map<String, Int> {
+        val raw = prefs.getString(KEY_DAILY_HISTORY, null) ?: return emptyMap()
+        return runCatching {
+            val json = JSONObject(raw)
+            val result = mutableMapOf<String, Int>()
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val dateKey = keys.next()
+                val count = json.optInt(dateKey, 0)
+                if (count > 0) result[dateKey] = count
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun saveDailyHistory(history: Map<String, Int>) {
+        val json = JSONObject()
+        history.forEach { (date, count) ->
+            if (count > 0) json.put(date, count)
+        }
+        prefs.edit().putString(KEY_DAILY_HISTORY, json.toString()).apply()
     }
 }
