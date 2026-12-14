@@ -53,9 +53,16 @@ class BaihuafenDataTest {
 
     @Test
     fun everyPairHasActionableMnemonicTagAndGuide() {
+        val bannedPhrases = listOf("互换双胞胎", "石漆", "喝酒")
         for (pair in BaihuafenData.allPairs) {
             assertTrue("Blank mnemonicTag for ${pair.id}", pair.mnemonicTag.isNotBlank())
             assertTrue("Short memoryGuide for ${pair.id}: ${pair.memoryGuide}", pair.memoryGuide.length >= 8)
+            for (banned in bannedPhrases) {
+                assertTrue(
+                    "Found rote phrase '$banned' in ${pair.id}: ${pair.memoryGuide}",
+                    banned !in pair.memoryGuide
+                )
+            }
         }
     }
 }

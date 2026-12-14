@@ -25,18 +25,33 @@ data class IdiomGameState(
     val mode: MatchModeOption,
     val questions: List<IdiomQuestionDisplay>,
     val currentIndex: Int = 0,
+    val activeIndex: Int = 0,
+    val answeredChoices: Map<Int, Boolean> = emptyMap(),
     val correctCount: Int = 0,
     val mistakesCount: Int = 0,
     val combo: Int = 0,
     val maxCombo: Int = 0,
     val roundWrongIds: Set<String> = emptySet(),
     val reviewPushCount: Int = 0,
-    val selectedIsLeft: Boolean? = null,
-    val lastWasCorrect: Boolean? = null,
     val isCompleted: Boolean = false
 ) {
     val totalQuestions: Int get() = questions.size
     val currentQuestion: IdiomQuestionDisplay? get() = questions.getOrNull(currentIndex)
+    val currentSelectedIsLeft: Boolean? get() = answeredChoices[currentIndex]
+    val isReviewingCurrent: Boolean get() = currentIndex in answeredChoices
+    val lastWasCorrect: Boolean?
+        get() {
+            val chosen = currentSelectedIsLeft ?: return null
+            val q = currentQuestion ?: return null
+            return chosen == q.correctIsLeft
+        }
+    val canGoPrevious: Boolean get() = currentIndex > 0
+    val canGoNext: Boolean
+        get() = isReviewingCurrent && (currentIndex < questions.lastIndex || activeIndex >= questions.size)
+
+    // Kept for existing property access compatibility
+    val selectedIsLeft: Boolean? get() = currentSelectedIsLeft
+
     val accuracyPercent: Int
         get() {
             val total = correctCount + mistakesCount
@@ -104,19 +119,22 @@ class IdiomDrillEngine(
     }
 
     fun submitAnswer(choseLeft: Boolean, currentElapsedMs: Long): IdiomAnswerOutcome {
-        if (state.isCompleted || state.selectedIsLeft != null) {
+        val idx = state.currentIndex
+        if (state.isCompleted || idx != state.activeIndex || idx in state.answeredChoices) {
             return IdiomAnswerOutcome.Ignored
         }
         val q = state.currentQuestion ?: return IdiomAnswerOutcome.Ignored
         val isCorrect = (choseLeft == q.correctIsLeft)
         val reactionMs = (currentElapsedMs - questionStartElapsedMs).coerceAtLeast(300L)
-        val isLast = state.currentIndex >= state.questions.lastIndex
+        val isLast = idx >= state.questions.lastIndex
+        val nextChoices = state.answeredChoices + (idx to choseLeft)
+        val nextActive = idx + 1
 
         return if (isCorrect) {
             val nextCombo = state.combo + 1
             state = state.copy(
-                selectedIsLeft = choseLeft,
-                lastWasCorrect = true,
+                activeIndex = nextActive,
+                answeredChoices = nextChoices,
                 correctCount = state.correctCount + 1,
                 combo = nextCombo,
                 maxCombo = maxOf(state.maxCombo, nextCombo)
@@ -129,8 +147,8 @@ class IdiomDrillEngine(
             )
         } else {
             state = state.copy(
-                selectedIsLeft = choseLeft,
-                lastWasCorrect = false,
+                activeIndex = nextActive,
+                answeredChoices = nextChoices,
                 mistakesCount = state.mistakesCount + 1,
                 combo = 0,
                 roundWrongIds = state.roundWrongIds + q.item.id
@@ -142,23 +160,25 @@ class IdiomDrillEngine(
         }
     }
 
+    fun goToPrevious(): Boolean {
+        if (state.currentIndex <= 0) return false
+        state = state.copy(currentIndex = state.currentIndex - 1)
+        return true
+    }
+
     fun advanceToNextQuestion(currentElapsedMs: Long): Boolean {
         if (state.isCompleted) return true
+        if (state.currentIndex !in state.answeredChoices) return false
+
         val nextIndex = state.currentIndex + 1
         return if (nextIndex >= state.questions.size) {
-            state = state.copy(
-                selectedIsLeft = null,
-                lastWasCorrect = null,
-                isCompleted = true
-            )
+            state = state.copy(isCompleted = true)
             true
         } else {
-            questionStartElapsedMs = currentElapsedMs
-            state = state.copy(
-                currentIndex = nextIndex,
-                selectedIsLeft = null,
-                lastWasCorrect = null
-            )
+            if (nextIndex == state.activeIndex) {
+                questionStartElapsedMs = currentElapsedMs
+            }
+            state = state.copy(currentIndex = nextIndex)
             false
         }
     }

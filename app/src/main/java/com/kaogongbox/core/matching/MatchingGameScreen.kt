@@ -472,7 +472,10 @@ fun GenericMatchingGameScreen(
                                                     statsStore.recordCorrectMatch(
                                                         pairId = outcome.pairId,
                                                         reactionMs = outcome.reactionMs,
-                                                        cleanInRound = outcome.wasCleanInRound
+                                                        cleanInRound = outcome.wasCleanInRound,
+                                                        matchOrder = outcome.matchOrder,
+                                                        totalPairs = outcome.totalPairs,
+                                                        roundElapsedMs = elapsedMs
                                                     )
                                                     if (outcome.completed) {
                                                         FeedbackEngine.roundComplete()
@@ -915,7 +918,7 @@ private fun GenericMistakeCoachDialog(
 
     Dialog(
         onDismissRequest = onContinue,
-        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = false)
+        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true)
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -926,15 +929,23 @@ private fun GenericMistakeCoachDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 18.dp)
+                    .padding(horizontal = 18.dp, vertical = 16.dp)
             ) {
-                Text(
-                    text = "配错啦 · 这样记更快",
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = BoxColors.InkPrimary
-                )
-                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "配错啦 · 这样记更快",
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = BoxColors.InkPrimary
+                    )
+                    IconButton(onClick = onContinue) {
+                        CloseCrossIcon()
+                    }
+                }
                 Text(
                     text = "已加入巩固队列，接下来会自动多推 3 局，连续答对后移出",
                     fontSize = 12.sp,
@@ -1166,6 +1177,9 @@ private fun GenericRoundCompleteDialog(
     onBackToBox: () -> Unit
 ) {
     val roundWeakItems = state.roundWeakPairIds.mapNotNull { pairById[it] }
+    val roundLateItems = state.roundLatePairIds
+        .filter { it !in state.roundWeakPairIds }
+        .mapNotNull { pairById[it] }
 
     Dialog(
         onDismissRequest = {},
@@ -1238,24 +1252,46 @@ private fun GenericRoundCompleteDialog(
                     }
                 }
 
-                if (roundWeakItems.isNotEmpty()) {
+                if (roundWeakItems.isNotEmpty() || roundLateItems.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(14.dp))
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "本局易错 / 怎么记 (${roundWeakItems.size})",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = BoxColors.PercentText
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 220.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (roundWeakItems.isNotEmpty()) {
+                            Text(
+                                text = "本局易错 / 怎么记 (${roundWeakItems.size})",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BoxColors.PercentText
+                            )
                             for (item in roundWeakItems) {
+                                GenericPairCoachCard(
+                                    item = item,
+                                    pendingReviews = statsStore.statFor(item.id).pendingReviews,
+                                    palette = palette
+                                )
+                            }
+                        }
+                        if (roundLateItems.isNotEmpty()) {
+                            if (roundWeakItems.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                            }
+                            Text(
+                                text = "留到最后 / 思考较久 · 顺手记一下 (${roundLateItems.size})",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BoxColors.HintText
+                            )
+                            Text(
+                                text = "放在最后消或停顿较久说明还不够熟练，已安排后续多推验证",
+                                fontSize = 11.sp,
+                                color = BoxColors.InkSecondary
+                            )
+                            for (item in roundLateItems) {
                                 GenericPairCoachCard(
                                     item = item,
                                     pendingReviews = statsStore.statFor(item.id).pendingReviews,

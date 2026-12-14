@@ -32,7 +32,8 @@ data class MatchPairStat(
     val avgMatchMs: Long = 0L,
     val mistakeStreak: Int = 0,
     val lastPracticedAt: Long = 0L,
-    val pendingReviews: Int = 0
+    val pendingReviews: Int = 0,
+    val lateClearCount: Int = 0
 )
 
 data class GenericRoundSelection(
@@ -51,15 +52,24 @@ object GenericWeaknessCalculator {
     const val MISTAKE_REVIEW_PUSH = 3
     const val HINT_REVIEW_PUSH = 2
     const val MAX_PENDING_REVIEWS = 5
+    const val HESITATION_MS = 4500L
+    const val SPEED_BLITZ_PER_PAIR_MS = 1500L
 
     fun weaknessScore(stat: MatchPairStat): Double {
-        if (stat.attempts == 0 && stat.mistakes == 0 && stat.hints == 0 && stat.pendingReviews == 0) {
+        if (
+            stat.attempts == 0 &&
+            stat.mistakes == 0 &&
+            stat.hints == 0 &&
+            stat.pendingReviews == 0 &&
+            stat.lateClearCount == 0
+        ) {
             return 0.0
         }
         val slowPenalty = ((stat.avgMatchMs - 3500L).coerceAtLeast(0L) / 1000.0).coerceAtMost(6.0)
         val masteryBonus = if (
             stat.mistakeStreak == 0 &&
             stat.pendingReviews == 0 &&
+            stat.lateClearCount == 0 &&
             stat.attempts >= 3 &&
             stat.avgMatchMs in 1L..2500L
         ) {
@@ -71,38 +81,74 @@ object GenericWeaknessCalculator {
             stat.hints * 2.5 +
             stat.mistakeStreak * 4.0 +
             stat.pendingReviews * 2.5 +
+            stat.lateClearCount * 1.8 +
             slowPenalty -
             masteryBonus
         return raw.coerceAtLeast(0.0)
     }
 
     fun isWeak(stat: MatchPairStat): Boolean =
-        stat.pendingReviews > 0 || weaknessScore(stat) >= WEAK_THRESHOLD
+        stat.pendingReviews > 0 || stat.lateClearCount >= 2 || weaknessScore(stat) >= WEAK_THRESHOLD
+
+    fun isSuspectedByOrder(
+        matchOrder: Int,
+        totalPairs: Int,
+        reactionMs: Long,
+        roundElapsedMs: Long
+    ): Boolean {
+        val isSpeedBlitz = roundElapsedMs < totalPairs * SPEED_BLITZ_PER_PAIR_MS
+        val isTail = !isSpeedBlitz && matchOrder >= totalPairs - 1
+        val isHesitated = matchOrder < totalPairs && reactionMs >= HESITATION_MS
+        return isTail || isHesitated
+    }
 
     fun recordCorrectMatch(
         stat: MatchPairStat,
         reactionMs: Long,
         nowMs: Long,
-        cleanInRound: Boolean = true
+        cleanInRound: Boolean = true,
+        matchOrder: Int = 1,
+        totalPairs: Int = 12,
+        roundElapsedMs: Long = 30000L
     ): MatchPairStat {
         val clampedReaction = reactionMs.coerceIn(300L, 15000L)
-        val nextAvg = if (stat.avgMatchMs <= 0L) {
+        val isSpeedBlitz = roundElapsedMs < totalPairs * SPEED_BLITZ_PER_PAIR_MS
+        val isDeadLast = !isSpeedBlitz && matchOrder >= totalPairs
+        val isNearLast = !isSpeedBlitz && matchOrder == totalPairs - 1
+        val isHesitated = matchOrder < totalPairs && reactionMs >= HESITATION_MS
+
+        val nextAvg = if (isDeadLast) {
+            if (stat.avgMatchMs <= 0L) 3500L else stat.avgMatchMs
+        } else if (stat.avgMatchMs <= 0L) {
             clampedReaction
         } else {
             ((stat.avgMatchMs * 7 + clampedReaction * 3) / 10)
         }
-        val streakDecay = if (clampedReaction < 2500L) 2 else 1
-        val nextPending = if (cleanInRound) {
-            (stat.pendingReviews - 1).coerceAtLeast(0)
-        } else {
-            stat.pendingReviews
+
+        val nextLate = when {
+            !cleanInRound -> stat.lateClearCount
+            isDeadLast || isHesitated -> (stat.lateClearCount + 2).coerceAtMost(6)
+            isNearLast -> (stat.lateClearCount + 1).coerceAtMost(6)
+            clampedReaction < 4000L -> (stat.lateClearCount - 2).coerceAtLeast(0)
+            else -> stat.lateClearCount
         }
+
+        val nextPending = when {
+            !cleanInRound -> stat.pendingReviews
+            isDeadLast || isNearLast || isHesitated -> {
+                if (nextLate >= 2) maxOf(stat.pendingReviews, 2) else stat.pendingReviews
+            }
+            else -> (stat.pendingReviews - 1).coerceAtLeast(0)
+        }
+
+        val streakDecay = if (clampedReaction < 2500L && !isDeadLast && !isNearLast) 2 else 1
         return stat.copy(
             attempts = stat.attempts + 1,
             avgMatchMs = nextAvg,
             mistakeStreak = (stat.mistakeStreak - streakDecay).coerceAtLeast(0),
             lastPracticedAt = nowMs,
-            pendingReviews = nextPending
+            pendingReviews = nextPending,
+            lateClearCount = nextLate
         )
     }
 
@@ -311,7 +357,8 @@ class GenericPairStatsStore(
                         avgMatchMs = obj.optLong("avgMatchMs", 0L),
                         mistakeStreak = obj.optInt("mistakeStreak", 0),
                         lastPracticedAt = obj.optLong("lastPracticedAt", 0L),
-                        pendingReviews = obj.optInt("pendingReviews", 0)
+                        pendingReviews = obj.optInt("pendingReviews", 0),
+                        lateClearCount = obj.optInt("lateClearCount", 0)
                     )
                 }
             }
@@ -355,13 +402,19 @@ class GenericPairStatsStore(
         pairId: String,
         reactionMs: Long,
         cleanInRound: Boolean = true,
+        matchOrder: Int = 1,
+        totalPairs: Int = 12,
+        roundElapsedMs: Long = 30000L,
         nowMs: Long = System.currentTimeMillis()
     ) {
         val updated = GenericWeaknessCalculator.recordCorrectMatch(
             stat = statFor(pairId),
             reactionMs = reactionMs,
             nowMs = nowMs,
-            cleanInRound = cleanInRound
+            cleanInRound = cleanInRound,
+            matchOrder = matchOrder,
+            totalPairs = totalPairs,
+            roundElapsedMs = roundElapsedMs
         )
         statsMap[pairId] = updated
         persistPairStats()
@@ -420,6 +473,7 @@ class GenericPairStatsStore(
                 put("mistakeStreak", stat.mistakeStreak)
                 put("lastPracticedAt", stat.lastPracticedAt)
                 put("pendingReviews", stat.pendingReviews)
+                put("lateClearCount", stat.lateClearCount)
             }
             root.put(pairId, obj)
         }
@@ -456,6 +510,7 @@ data class GenericGameState(
     val combo: Int = 0,
     val maxCombo: Int = 0,
     val roundWeakPairIds: Set<String> = emptySet(),
+    val roundLatePairIds: List<String> = emptyList(),
     val weakIncludedCount: Int = 0,
     val reviewPushCount: Int = 0,
     val isCompleted: Boolean = false
@@ -476,7 +531,10 @@ sealed class GenericTapOutcome {
         val tileIds: Set<String>,
         val combo: Int,
         val reactionMs: Long,
+        val matchOrder: Int,
+        val totalPairs: Int,
         val wasCleanInRound: Boolean,
+        val suspectedByOrder: Boolean,
         val completed: Boolean
     ) : GenericTapOutcome()
 
@@ -577,6 +635,21 @@ class GenericMatchingEngine(
             val reactionMs = (currentElapsedMs - lastMatchElapsedMs).coerceAtLeast(300L)
             lastMatchElapsedMs = currentElapsedMs
             val wasCleanInRound = matchedPairId !in state.roundWeakPairIds
+            val suspectedByOrder = GenericWeaknessCalculator.isSuspectedByOrder(
+                matchOrder = newMatchedCount,
+                totalPairs = state.totalPairs,
+                reactionMs = reactionMs,
+                roundElapsedMs = currentElapsedMs
+            )
+            val updatedLateIds = if (
+                suspectedByOrder &&
+                wasCleanInRound &&
+                matchedPairId !in state.roundLatePairIds
+            ) {
+                state.roundLatePairIds + matchedPairId
+            } else {
+                state.roundLatePairIds
+            }
 
             val updatedTiles = state.tiles.map { tile ->
                 if (tile.tileId in matchedIds) tile.copy(cleared = true) else tile
@@ -589,6 +662,7 @@ class GenericMatchingEngine(
                 matchedCount = newMatchedCount,
                 combo = newCombo,
                 maxCombo = newMaxCombo,
+                roundLatePairIds = updatedLateIds,
                 isCompleted = completed
             )
             return GenericTapOutcome.Matched(
@@ -596,7 +670,10 @@ class GenericMatchingEngine(
                 tileIds = matchedIds,
                 combo = newCombo,
                 reactionMs = reactionMs,
+                matchOrder = newMatchedCount,
+                totalPairs = state.totalPairs,
                 wasCleanInRound = wasCleanInRound,
+                suspectedByOrder = suspectedByOrder,
                 completed = completed
             )
         } else {

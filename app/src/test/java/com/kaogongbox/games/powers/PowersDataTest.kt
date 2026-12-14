@@ -21,6 +21,7 @@ class PowersDataTest {
         for (p in pairs) {
             assertTrue("Blank tag for ${p.id}", p.mnemonicTag.isNotBlank())
             assertTrue("Short guide for ${p.id}", p.memoryGuide.length >= 8)
+            assertTrue("Unexpected '?' in guide for ${p.id}", "?" !in p.memoryGuide)
         }
     }
 

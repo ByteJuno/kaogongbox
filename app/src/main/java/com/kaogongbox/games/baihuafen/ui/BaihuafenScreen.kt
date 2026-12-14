@@ -431,7 +431,10 @@ fun BaihuafenScreen(
                             BaihuafenStatsStore.recordCorrectMatch(
                                 pairId = outcome.pairId,
                                 reactionMs = outcome.reactionMs,
-                                cleanInRound = outcome.wasCleanInRound
+                                cleanInRound = outcome.wasCleanInRound,
+                                matchOrder = outcome.matchOrder,
+                                totalPairs = outcome.totalPairs,
+                                roundElapsedMs = elapsedMs
                             )
                             if (outcome.completed) {
                                 FeedbackEngine.roundComplete()

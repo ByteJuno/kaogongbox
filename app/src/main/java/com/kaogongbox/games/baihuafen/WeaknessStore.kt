@@ -16,7 +16,8 @@ data class PairStat(
     val avgMatchMs: Long = 0L,
     val mistakeStreak: Int = 0,
     val lastPracticedAt: Long = 0L,
-    val pendingReviews: Int = 0
+    val pendingReviews: Int = 0,
+    val lateClearCount: Int = 0
 )
 
 data class RoundSelection(
@@ -36,15 +37,24 @@ object WeaknessCalculator {
     const val HINT_REVIEW_PUSH = 2
     const val MAX_PENDING_REVIEWS = 5
     const val MAX_GUARANTEED_IN_STANDARD_MODE = 6
+    const val HESITATION_MS = 4500L
+    const val SPEED_BLITZ_PER_PAIR_MS = 1500L
 
     fun weaknessScore(stat: PairStat): Double {
-        if (stat.attempts == 0 && stat.mistakes == 0 && stat.hints == 0 && stat.pendingReviews == 0) {
+        if (
+            stat.attempts == 0 &&
+            stat.mistakes == 0 &&
+            stat.hints == 0 &&
+            stat.pendingReviews == 0 &&
+            stat.lateClearCount == 0
+        ) {
             return 0.0
         }
         val slowPenalty = ((stat.avgMatchMs - 3500L).coerceAtLeast(0L) / 1000.0).coerceAtMost(6.0)
         val masteryBonus = if (
             stat.mistakeStreak == 0 &&
             stat.pendingReviews == 0 &&
+            stat.lateClearCount == 0 &&
             stat.attempts >= 3 &&
             stat.avgMatchMs in 1L..2500L
         ) {
@@ -56,38 +66,75 @@ object WeaknessCalculator {
             stat.hints * 2.5 +
             stat.mistakeStreak * 4.0 +
             stat.pendingReviews * 2.5 +
+            stat.lateClearCount * 1.8 +
             slowPenalty -
             masteryBonus
         return raw.coerceAtLeast(0.0)
     }
 
     fun isWeak(stat: PairStat): Boolean =
-        stat.pendingReviews > 0 || weaknessScore(stat) >= WEAK_THRESHOLD
+        stat.pendingReviews > 0 || stat.lateClearCount >= 2 || weaknessScore(stat) >= WEAK_THRESHOLD
+
+    fun isSuspectedByOrder(
+        matchOrder: Int,
+        totalPairs: Int,
+        reactionMs: Long,
+        roundElapsedMs: Long
+    ): Boolean {
+        val isSpeedBlitz = roundElapsedMs < totalPairs * SPEED_BLITZ_PER_PAIR_MS
+        val isTail = !isSpeedBlitz && matchOrder >= totalPairs - 1
+        val isHesitated = matchOrder < totalPairs && reactionMs >= HESITATION_MS
+        return isTail || isHesitated
+    }
 
     fun recordCorrectMatch(
         stat: PairStat,
         reactionMs: Long,
         nowMs: Long,
-        cleanInRound: Boolean = true
+        cleanInRound: Boolean = true,
+        matchOrder: Int = 1,
+        totalPairs: Int = 12,
+        roundElapsedMs: Long = 30000L
     ): PairStat {
         val clampedReaction = reactionMs.coerceIn(300L, 15000L)
-        val nextAvg = if (stat.avgMatchMs <= 0L) {
+        val isSpeedBlitz = roundElapsedMs < totalPairs * SPEED_BLITZ_PER_PAIR_MS
+        val isDeadLast = !isSpeedBlitz && matchOrder >= totalPairs
+        val isNearLast = !isSpeedBlitz && matchOrder == totalPairs - 1
+        val isHesitated = matchOrder < totalPairs && reactionMs >= HESITATION_MS
+
+        val nextAvg = if (isDeadLast) {
+            // Last slot is trivial by elimination; do not let an easy last click lower average reaction time
+            if (stat.avgMatchMs <= 0L) 3500L else stat.avgMatchMs
+        } else if (stat.avgMatchMs <= 0L) {
             clampedReaction
         } else {
             ((stat.avgMatchMs * 7 + clampedReaction * 3) / 10)
         }
-        val streakDecay = if (clampedReaction < 2500L) 2 else 1
-        val nextPending = if (cleanInRound) {
-            (stat.pendingReviews - 1).coerceAtLeast(0)
-        } else {
-            stat.pendingReviews
+
+        val nextLate = when {
+            !cleanInRound -> stat.lateClearCount
+            isDeadLast || isHesitated -> (stat.lateClearCount + 2).coerceAtMost(6)
+            isNearLast -> (stat.lateClearCount + 1).coerceAtMost(6)
+            clampedReaction < 4000L -> (stat.lateClearCount - 2).coerceAtLeast(0)
+            else -> stat.lateClearCount
         }
+
+        val nextPending = when {
+            !cleanInRound -> stat.pendingReviews
+            isDeadLast || isNearLast || isHesitated -> {
+                if (nextLate >= 2) maxOf(stat.pendingReviews, 2) else stat.pendingReviews
+            }
+            else -> (stat.pendingReviews - 1).coerceAtLeast(0)
+        }
+
+        val streakDecay = if (clampedReaction < 2500L && !isDeadLast && !isNearLast) 2 else 1
         return stat.copy(
             attempts = stat.attempts + 1,
             avgMatchMs = nextAvg,
             mistakeStreak = (stat.mistakeStreak - streakDecay).coerceAtLeast(0),
             lastPracticedAt = nowMs,
-            pendingReviews = nextPending
+            pendingReviews = nextPending,
+            lateClearCount = nextLate
         )
     }
 
@@ -300,7 +347,8 @@ object BaihuafenStatsStore {
                         avgMatchMs = obj.optLong("avgMatchMs", 0L),
                         mistakeStreak = obj.optInt("mistakeStreak", 0),
                         lastPracticedAt = obj.optLong("lastPracticedAt", 0L),
-                        pendingReviews = obj.optInt("pendingReviews", 0)
+                        pendingReviews = obj.optInt("pendingReviews", 0),
+                        lateClearCount = obj.optInt("lateClearCount", 0)
                     )
                 }
             }
@@ -344,13 +392,19 @@ object BaihuafenStatsStore {
         pairId: String,
         reactionMs: Long,
         cleanInRound: Boolean = true,
+        matchOrder: Int = 1,
+        totalPairs: Int = 12,
+        roundElapsedMs: Long = 30000L,
         nowMs: Long = System.currentTimeMillis()
     ) {
         val updated = WeaknessCalculator.recordCorrectMatch(
             stat = statFor(pairId),
             reactionMs = reactionMs,
             nowMs = nowMs,
-            cleanInRound = cleanInRound
+            cleanInRound = cleanInRound,
+            matchOrder = matchOrder,
+            totalPairs = totalPairs,
+            roundElapsedMs = roundElapsedMs
         )
         statsMap[pairId] = updated
         persistPairStats()
@@ -412,6 +466,7 @@ object BaihuafenStatsStore {
                 put("mistakeStreak", stat.mistakeStreak)
                 put("lastPracticedAt", stat.lastPracticedAt)
                 put("pendingReviews", stat.pendingReviews)
+                put("lateClearCount", stat.lateClearCount)
             }
             root.put(pairId, obj)
         }

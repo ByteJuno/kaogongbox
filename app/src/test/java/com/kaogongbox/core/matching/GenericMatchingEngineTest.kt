@@ -65,5 +65,24 @@ class GenericMatchingEngineTest {
         }
         assertTrue(formulaEngine.state.isCompleted)
         assertFalse(formulaEngine.state.tiles.any { !it.cleared })
+
+        // Test elimination-order detection on a non-blitz 9-pair board
+        val slowEngine = GenericMatchingEngine(FormulaData.allPairs, pairsPerRound = 9, random = Random(12))
+        val sState = slowEngine.startNewRound(FormulaData.modes.first(), emptyMap())
+        val sIds = sState.tiles.map { it.item.id }.distinct()
+        var t = 1000L
+        for ((idx, id) in sIds.withIndex()) {
+            val left = slowEngine.state.tiles.first { it.item.id == id && it.side == GenericTileSide.LEFT }
+            val right = slowEngine.state.tiles.first { it.item.id == id && it.side == GenericTileSide.RIGHT }
+            slowEngine.onTileTap(left.tileId, t)
+            // Make round duration > 13.5s so tail slots trigger order detection
+            t += 1600L
+            slowEngine.onTileTap(right.tileId, t)
+            slowEngine.clearTransientMatchFlash()
+            if (idx == sIds.lastIndex - 2) {
+                t += 5000L
+            }
+        }
+        assertTrue(sIds.last() in slowEngine.state.roundLatePairIds)
     }
 }

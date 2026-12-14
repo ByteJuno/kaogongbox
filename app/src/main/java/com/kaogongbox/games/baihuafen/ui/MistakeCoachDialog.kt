@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,6 +30,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.kaogongbox.games.baihuafen.BaihuafenPair
 import com.kaogongbox.games.baihuafen.BaihuafenStatsStore
 import com.kaogongbox.ui.BoxColors
+import com.kaogongbox.ui.CloseCrossIcon
 
 @Composable
 fun MistakeCoachDialog(
@@ -40,7 +42,7 @@ fun MistakeCoachDialog(
 
     Dialog(
         onDismissRequest = onContinue,
-        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = false)
+        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true)
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -51,15 +53,23 @@ fun MistakeCoachDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 18.dp)
+                    .padding(horizontal = 18.dp, vertical = 16.dp)
             ) {
-                Text(
-                    text = "配错啦 · 这样记更快",
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = BoxColors.InkPrimary
-                )
-                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "配错啦 · 这样记更快",
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = BoxColors.InkPrimary
+                    )
+                    IconButton(onClick = onContinue) {
+                        CloseCrossIcon()
+                    }
+                }
                 Text(
                     text = "已加入巩固队列，接下来会自动多推 3 局，连续答对后移出",
                     fontSize = 12.sp,
@@ -67,7 +77,29 @@ fun MistakeCoachDialog(
                     lineHeight = 17.sp
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+
+                if (distinctPairs.size == 2) {
+                    val sorted = distinctPairs.sortedByDescending { it.exactValue }
+                    val larger = sorted[0]
+                    val smaller = sorted[1]
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = BoxColors.HintBg,
+                        border = BorderStroke(1.dp, BoxColors.HintBorder.copy(alpha = 0.7f))
+                    ) {
+                        Text(
+                            text = "大小区分：分母 ${larger.denominator} < ${smaller.denominator} → 分母越小百分数越大，所以 ${larger.fractionText}(${larger.percentText}) > ${smaller.fractionText}(${smaller.percentText})",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BoxColors.HintText,
+                            lineHeight = 17.sp,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
 
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     for (pair in distinctPairs) {

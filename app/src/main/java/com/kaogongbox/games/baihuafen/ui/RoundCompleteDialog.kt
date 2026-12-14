@@ -45,6 +45,9 @@ fun RoundCompleteDialog(
     onBackToBox: () -> Unit
 ) {
     val roundWeakPairs = state.roundWeakPairIds.mapNotNull { BaihuafenData.pairById[it] }
+    val roundLatePairs = state.roundLatePairIds
+        .filter { it !in state.roundWeakPairIds }
+        .mapNotNull { BaihuafenData.pairById[it] }
 
     Dialog(
         onDismissRequest = {},
@@ -117,24 +120,43 @@ fun RoundCompleteDialog(
                     }
                 }
 
-                if (roundWeakPairs.isNotEmpty()) {
+                if (roundWeakPairs.isNotEmpty() || roundLatePairs.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(14.dp))
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = "本局易错 / 怎么记 (${roundWeakPairs.size})",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = BoxColors.PercentText
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 220.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (roundWeakPairs.isNotEmpty()) {
+                            Text(
+                                text = "本局易错 / 怎么记 (${roundWeakPairs.size})",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BoxColors.PercentText
+                            )
                             for (pair in roundWeakPairs) {
+                                val pendingCount = BaihuafenStatsStore.statFor(pair.id).pendingReviews
+                                CoachPairCard(pair = pair, pendingReviews = pendingCount)
+                            }
+                        }
+                        if (roundLatePairs.isNotEmpty()) {
+                            if (roundWeakPairs.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                            }
+                            Text(
+                                text = "留到最后 / 思考较久 · 顺手记一下 (${roundLatePairs.size})",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BoxColors.HintText
+                            )
+                            Text(
+                                text = "放在最后消或停顿较久说明还不够熟练，已安排后续多推验证",
+                                fontSize = 11.sp,
+                                color = BoxColors.InkSecondary
+                            )
+                            for (pair in roundLatePairs) {
                                 val pendingCount = BaihuafenStatsStore.statFor(pair.id).pendingReviews
                                 CoachPairCard(pair = pair, pendingReviews = pendingCount)
                             }

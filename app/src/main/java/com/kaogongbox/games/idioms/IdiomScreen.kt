@@ -95,6 +95,7 @@ fun IdiomScreen(
     var showCompleteDialog by remember { mutableStateOf(false) }
     var isNewBest by remember { mutableStateOf(false) }
     var coachItem by remember { mutableStateOf<IdiomQuestionItem?>(null) }
+    var stayOnCurrentToReview by remember { mutableStateOf(false) }
 
     val statsRevision = IdiomStatsStore.statsRevision
     val weakCount = remember(statsRevision) { IdiomStatsStore.weakPairCount() }
@@ -105,7 +106,8 @@ fun IdiomScreen(
         !lifecyclePaused &&
         !showReferenceTable &&
         !showFeedbackSettings &&
-        coachItem == null
+        coachItem == null &&
+        !gameState.isReviewingCurrent
 
     LaunchedEffect(isTimerRunning) {
         if (!isTimerRunning) return@LaunchedEffect
@@ -131,18 +133,26 @@ fun IdiomScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Auto-advance after brief feedback when coach dialog is not open
-    LaunchedEffect(gameState.selectedIsLeft, gameState.lastWasCorrect, coachItem) {
-        val selected = gameState.selectedIsLeft ?: return@LaunchedEffect
-        if (coachItem != null) return@LaunchedEffect
-        val delayMs = if (gameState.lastWasCorrect == true) 360L else 620L
-        delay(delayMs)
+    fun moveToNext() {
+        stayOnCurrentToReview = false
         val completed = engine.advanceToNextQuestion(elapsedMs)
         gameState = engine.state
         if (completed) {
             FeedbackEngine.roundComplete()
             isNewBest = IdiomStatsStore.recordRoundResult(gameState.mode.id, elapsedMs)
             showCompleteDialog = true
+        }
+    }
+
+    // Auto-advance only on fresh answers (never when reviewing previous questions or staying to inspect)
+    LaunchedEffect(gameState.currentIndex, gameState.currentSelectedIsLeft, coachItem, stayOnCurrentToReview) {
+        val selected = gameState.currentSelectedIsLeft ?: return@LaunchedEffect
+        if (coachItem != null || stayOnCurrentToReview) return@LaunchedEffect
+        if (gameState.currentIndex != gameState.activeIndex - 1) return@LaunchedEffect
+        val delayMs = if (gameState.lastWasCorrect == true) 360L else 620L
+        delay(delayMs)
+        if (coachItem == null && !stayOnCurrentToReview) {
+            moveToNext()
         }
         @Suppress("UNUSED_EXPRESSION")
         selected
@@ -153,6 +163,7 @@ fun IdiomScreen(
         showCompleteDialog = false
         isNewBest = false
         coachItem = null
+        stayOnCurrentToReview = false
         elapsedMs = 0L
         gameState = engine.startNewRound(
             mode = mode,
@@ -234,7 +245,17 @@ fun IdiomScreen(
                         fontWeight = FontWeight.Bold,
                         color = BoxColors.InkPrimary
                     )
-                    if (gameState.combo >= 2 && BoxStorage.feedbackSettings.comboEffectsEnabled) {
+                    if (gameState.isReviewingCurrent && gameState.currentIndex < gameState.activeIndex - 1) {
+                        Surface(shape = RoundedCornerShape(8.dp), color = BoxColors.AccentIndigoSoft) {
+                            Text(
+                                text = "回看中",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BoxColors.AccentIndigo,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (gameState.combo >= 2 && BoxStorage.feedbackSettings.comboEffectsEnabled) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = BoxColors.HintBg,
@@ -359,14 +380,14 @@ fun IdiomScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
         // Main drill area
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(bottom = 8.dp)
+                .padding(bottom = 6.dp)
         ) {
             val question = gameState.currentQuestion
             if (question != null) {
@@ -386,7 +407,7 @@ fun IdiomScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 20.dp, vertical = 20.dp),
+                                .padding(horizontal = 20.dp, vertical = 18.dp),
                             verticalArrangement = Arrangement.Center
                         ) {
                             Row(
@@ -406,25 +427,36 @@ fun IdiomScreen(
                                     )
                                 }
                                 Text(
-                                    text = "选择最恰当的一项填入横线",
+                                    text = if (gameState.isReviewingCurrent) "已作答 · 可核对句意或点下方看解析" else "选择最恰当的一项填入横线",
                                     fontSize = 12.sp,
                                     color = BoxColors.InkSecondary
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(18.dp))
+                            Spacer(modifier = Modifier.height(16.dp))
 
                             val parts = question.item.sentence.split("____")
                             val annotated = buildAnnotatedString {
                                 append(parts.getOrElse(0) { question.item.sentence })
                                 if (parts.size > 1) {
-                                    withStyle(
-                                        SpanStyle(
-                                            color = BoxColors.AccentIndigo,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    ) {
-                                        append("  （    ）  ")
+                                    if (gameState.isReviewingCurrent) {
+                                        withStyle(
+                                            SpanStyle(
+                                                color = BoxColors.SuccessText,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        ) {
+                                            append("「${question.item.correctWord}」")
+                                        }
+                                    } else {
+                                        withStyle(
+                                            SpanStyle(
+                                                color = BoxColors.AccentIndigo,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        ) {
+                                            append("  （    ）  ")
+                                        }
                                     }
                                     append(parts[1])
                                 }
@@ -439,7 +471,7 @@ fun IdiomScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     // Two large choice cards
                     Column(
@@ -451,7 +483,7 @@ fun IdiomScreen(
                             word = question.leftWord,
                             isLeft = true,
                             question = question,
-                            selectedIsLeft = gameState.selectedIsLeft,
+                            selectedIsLeft = gameState.currentSelectedIsLeft,
                             onClick = {
                                 handleIdiomTap(
                                     choseLeft = true,
@@ -467,7 +499,7 @@ fun IdiomScreen(
                             word = question.rightWord,
                             isLeft = false,
                             question = question,
-                            selectedIsLeft = gameState.selectedIsLeft,
+                            selectedIsLeft = gameState.currentSelectedIsLeft,
                             onClick = {
                                 handleIdiomTap(
                                     choseLeft = false,
@@ -478,6 +510,55 @@ fun IdiomScreen(
                                 )
                             }
                         )
+                    }
+
+                    // Bottom Review Navigation Bar (prevents trapping & lets user inspect previous questions)
+                    if (gameState.canGoPrevious || gameState.isReviewingCurrent) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IdiomNavButton(
+                                label = "← 上一题",
+                                enabled = gameState.canGoPrevious,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    FeedbackEngine.tap()
+                                    if (engine.goToPrevious()) {
+                                        stayOnCurrentToReview = true
+                                        coachItem = null
+                                        gameState = engine.state
+                                    }
+                                }
+                            )
+                            if (gameState.isReviewingCurrent) {
+                                IdiomNavButton(
+                                    label = "看解析",
+                                    enabled = true,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        FeedbackEngine.tap()
+                                        coachItem = question.item
+                                    }
+                                )
+                                val nextLabel = if (gameState.currentIndex >= gameState.questions.lastIndex) {
+                                    "查看结算"
+                                } else {
+                                    "下一题 →"
+                                }
+                                IdiomNavButton(
+                                    label = nextLabel,
+                                    enabled = gameState.canGoNext,
+                                    isPrimary = true,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        FeedbackEngine.tap()
+                                        moveToNext()
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -531,33 +612,28 @@ fun IdiomScreen(
     }
 
     coachItem?.let { item ->
+        val isLastQ = gameState.currentIndex >= gameState.questions.lastIndex
         IdiomCoachDialog(
             item = item,
             pendingReviews = IdiomStatsStore.statFor(item.id).pendingReviews,
-            onContinue = {
+            nextButtonLabel = if (isLastQ) "查看结算" else "下一题 →",
+            onDismissToReview = {
+                FeedbackEngine.tap()
+                stayOnCurrentToReview = true
+                coachItem = null
+            },
+            onNextQuestion = {
                 FeedbackEngine.tap()
                 coachItem = null
-                val completed = engine.advanceToNextQuestion(elapsedMs)
-                gameState = engine.state
-                if (completed) {
-                    FeedbackEngine.roundComplete()
-                    isNewBest = IdiomStatsStore.recordRoundResult(gameState.mode.id, elapsedMs)
-                    showCompleteDialog = true
-                }
+                moveToNext()
             },
             onDisableCoaching = {
                 FeedbackEngine.tap()
                 BoxStorage.updateFeedbackSettings(
                     BoxStorage.feedbackSettings.copy(coachOnMistake = false)
                 )
+                stayOnCurrentToReview = true
                 coachItem = null
-                val completed = engine.advanceToNextQuestion(elapsedMs)
-                gameState = engine.state
-                if (completed) {
-                    FeedbackEngine.roundComplete()
-                    isNewBest = IdiomStatsStore.recordRoundResult(gameState.mode.id, elapsedMs)
-                    showCompleteDialog = true
-                }
             }
         )
     }
@@ -652,6 +728,49 @@ private fun IdiomToolbarBtn(
 }
 
 @Composable
+private fun IdiomNavButton(
+    label: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    isPrimary: Boolean = false,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier
+            .height(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = when {
+            !enabled -> BoxColors.SoftSurface
+            isPrimary -> BoxColors.InkPrimary
+            else -> BoxColors.SurfaceWhite
+        },
+        border = BorderStroke(
+            1.dp,
+            when {
+                !enabled -> BoxColors.HairlineBorder
+                isPrimary -> BoxColors.InkPrimary
+                else -> BoxColors.HairlineBorder
+            }
+        )
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = when {
+                    !enabled -> BoxColors.InkMuted
+                    isPrimary -> Color.White
+                    else -> BoxColors.InkPrimary
+                }
+            )
+        }
+    }
+}
+
+@Composable
 private fun IdiomChoiceButton(
     prefix: String,
     word: String,
@@ -686,7 +805,7 @@ private fun IdiomChoiceButton(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(74.dp)
+            .height(68.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(enabled = !showFeedback, onClick = onClick),
         shape = RoundedCornerShape(16.dp),
@@ -708,7 +827,7 @@ private fun IdiomChoiceButton(
             )
             Text(
                 text = word,
-                fontSize = 21.sp,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 color = textColor,
                 textAlign = TextAlign.Center
@@ -799,12 +918,14 @@ private fun IdiomCoachCard(item: IdiomQuestionItem, pendingReviews: Int) {
 private fun IdiomCoachDialog(
     item: IdiomQuestionItem,
     pendingReviews: Int,
-    onContinue: () -> Unit,
+    nextButtonLabel: String,
+    onDismissToReview: () -> Unit,
+    onNextQuestion: () -> Unit,
     onDisableCoaching: () -> Unit
 ) {
     Dialog(
-        onDismissRequest = onContinue,
-        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = false)
+        onDismissRequest = onDismissToReview,
+        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true)
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -812,28 +933,50 @@ private fun IdiomCoachDialog(
             border = BorderStroke(1.dp, BoxColors.HairlineBorder),
             shadowElevation = 10.dp
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
-                Text("选错啦 · 辨析口诀", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = BoxColors.InkPrimary)
-                Spacer(modifier = Modifier.height(4.dp))
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("选错啦 · 辨析口诀", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = BoxColors.InkPrimary)
+                    IconButton(onClick = onDismissToReview) {
+                        CloseCrossIcon()
+                    }
+                }
                 Text(
                     "已加入巩固队列，接下来会多推 3 局，在新一局答对后逐步移出",
                     fontSize = 12.sp,
                     color = BoxColors.InkSecondary
                 )
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 IdiomCoachCard(item = item, pendingReviews = pendingReviews)
-                Spacer(modifier = Modifier.height(16.dp))
-                Button(
-                    onClick = onContinue,
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = BoxColors.InkPrimary, contentColor = Color.White)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("记住了，下一题", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    OutlinedButton(
+                        onClick = onDismissToReview,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, BoxColors.HairlineBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = BoxColors.InkPrimary)
+                    ) {
+                        Text("回看本题", fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Button(
+                        onClick = onNextQuestion,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BoxColors.InkPrimary, contentColor = Color.White)
+                    ) {
+                        Text(nextButtonLabel, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     TextButton(onClick = onDisableCoaching) {
-                        Text("不再弹出（仍会后台多推巩固）", fontSize = 11.sp, color = BoxColors.InkMuted)
+                        Text("不再弹出（仍会后台多推巩固，可在反馈设置重开）", fontSize = 11.sp, color = BoxColors.InkMuted)
                     }
                 }
             }

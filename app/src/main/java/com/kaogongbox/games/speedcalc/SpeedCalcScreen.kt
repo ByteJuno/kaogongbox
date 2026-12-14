@@ -75,8 +75,9 @@ fun SpeedCalcScreen(
     var questions by remember { mutableStateOf<List<SpeedQuestion>>(emptyList()) }
     var weakIncluded by remember { mutableIntStateOf(0) }
     var pushedSkillCount by remember { mutableIntStateOf(0) }
-    var currentIndex by remember { mutableIntStateOf(0) }
-    var selectedOption by remember { mutableStateOf<Int?>(null) }
+    var viewingIndex by remember { mutableIntStateOf(0) }
+    var activeIndex by remember { mutableIntStateOf(0) }
+    var answeredOptions by remember { mutableStateOf<Map<Int, Int>>(emptyMap()) }
     var correctCount by remember { mutableIntStateOf(0) }
     var mistakesCount by remember { mutableIntStateOf(0) }
     var combo by remember { mutableIntStateOf(0) }
@@ -93,6 +94,10 @@ fun SpeedCalcScreen(
     var showCompleteDialog by remember { mutableStateOf(false) }
     var isNewBest by remember { mutableStateOf(false) }
     var coachQuestion by remember { mutableStateOf<SpeedQuestion?>(null) }
+    var stayOnCurrentToReview by remember { mutableStateOf(false) }
+
+    val selectedOption = answeredOptions[viewingIndex]
+    val isReviewingCurrent = viewingIndex in answeredOptions
 
     fun startRound(targetMode: SpeedCalcMode) {
         val (generated, weakCnt, pushedCnt) = SpeedCalcGenerator.generateRound(
@@ -104,8 +109,9 @@ fun SpeedCalcScreen(
         questions = generated
         weakIncluded = weakCnt
         pushedSkillCount = pushedCnt
-        currentIndex = 0
-        selectedOption = null
+        viewingIndex = 0
+        activeIndex = 0
+        answeredOptions = emptyMap()
         correctCount = 0
         mistakesCount = 0
         combo = 0
@@ -118,6 +124,7 @@ fun SpeedCalcScreen(
         showCompleteDialog = false
         isNewBest = false
         coachQuestion = null
+        stayOnCurrentToReview = false
     }
 
     LaunchedEffect(Unit) {
@@ -132,7 +139,8 @@ fun SpeedCalcScreen(
         !lifecyclePaused &&
         !showGuideDialog &&
         !showFeedbackSettings &&
-        coachQuestion == null
+        coachQuestion == null &&
+        !isReviewingCurrent
 
     LaunchedEffect(isTimerRunning) {
         if (!isTimerRunning) return@LaunchedEffect
@@ -159,26 +167,32 @@ fun SpeedCalcScreen(
     }
 
     fun advanceStep() {
-        if (currentIndex >= questions.lastIndex) {
+        stayOnCurrentToReview = false
+        if (viewingIndex >= questions.lastIndex) {
             isCompleted = true
             FeedbackEngine.roundComplete()
             isNewBest = SpeedCalcStatsStore.recordRoundResult(mode.id, elapsedMs)
             showCompleteDialog = true
         } else {
-            currentIndex += 1
-            selectedOption = null
-            questionStartElapsedMs = elapsedMs
+            val nextIdx = viewingIndex + 1
+            viewingIndex = nextIdx
+            if (nextIdx == activeIndex) {
+                questionStartElapsedMs = elapsedMs
+            }
         }
     }
 
-    // Auto-advance when answered without coaching dialog
-    LaunchedEffect(selectedOption, coachQuestion) {
+    // Auto-advance only on fresh answers (never when reviewing previous questions or staying to inspect)
+    LaunchedEffect(viewingIndex, selectedOption, coachQuestion, stayOnCurrentToReview) {
         val chosen = selectedOption ?: return@LaunchedEffect
-        val q = questions.getOrNull(currentIndex) ?: return@LaunchedEffect
-        if (coachQuestion != null) return@LaunchedEffect
+        val q = questions.getOrNull(viewingIndex) ?: return@LaunchedEffect
+        if (coachQuestion != null || stayOnCurrentToReview) return@LaunchedEffect
+        if (viewingIndex != activeIndex - 1) return@LaunchedEffect
         val delayMs = if (chosen == q.correctIndex) 380L else 650L
         delay(delayMs)
-        advanceStep()
+        if (coachQuestion == null && !stayOnCurrentToReview) {
+            advanceStep()
+        }
     }
 
     Column(
@@ -242,7 +256,17 @@ fun SpeedCalcScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text("速算与倍数", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = BoxColors.InkPrimary)
-                    if (combo >= 2 && BoxStorage.feedbackSettings.comboEffectsEnabled) {
+                    if (isReviewingCurrent && viewingIndex < activeIndex - 1) {
+                        Surface(shape = RoundedCornerShape(8.dp), color = BoxColors.AccentIndigoSoft) {
+                            Text(
+                                text = "回看中",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = BoxColors.AccentIndigo,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (combo >= 2 && BoxStorage.feedbackSettings.comboEffectsEnabled) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = BoxColors.HintBg,
@@ -269,7 +293,7 @@ fun SpeedCalcScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(2.dp))
-                val qNum = if (questions.isEmpty()) 0 else (currentIndex + 1).coerceAtMost(questions.size)
+                val qNum = if (questions.isEmpty()) 0 else (viewingIndex + 1).coerceAtMost(questions.size)
                 Text(
                     text = "${mode.label} · 第 $qNum / ${questions.size} 题",
                     fontSize = 12.5.sp,
@@ -356,16 +380,16 @@ fun SpeedCalcScreen(
             )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        // Main question + 2x2 options
+        // Main question + 2x2 options + review nav bar
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(bottom = 8.dp)
+                .padding(bottom = 6.dp)
         ) {
-            val question = questions.getOrNull(currentIndex)
+            val question = questions.getOrNull(viewingIndex)
             if (question != null) {
                 Column(
                     modifier = Modifier.fillMaxSize(),
@@ -382,7 +406,7 @@ fun SpeedCalcScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 20.dp, vertical = 20.dp),
+                                .padding(horizontal = 20.dp, vertical = 18.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
@@ -399,7 +423,7 @@ fun SpeedCalcScreen(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(18.dp))
+                            Spacer(modifier = Modifier.height(16.dp))
 
                             Text(
                                 text = question.prompt,
@@ -410,11 +434,16 @@ fun SpeedCalcScreen(
                                 lineHeight = 32.sp
                             )
 
-                            if (question.subPrompt != null) {
+                            val subtitleText = when {
+                                isReviewingCurrent -> "已作答 · 可核对题目或点下方「看拆解」"
+                                question.subPrompt != null -> question.subPrompt
+                                else -> null
+                            }
+                            if (subtitleText != null) {
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
-                                    text = question.subPrompt,
-                                    fontSize = 13.5.sp,
+                                    text = subtitleText,
+                                    fontSize = 13.sp,
                                     color = BoxColors.InkSecondary,
                                     textAlign = TextAlign.Center
                                 )
@@ -422,11 +451,11 @@ fun SpeedCalcScreen(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     // 2x2 Grid of Macaron option cards
                     Column(
-                        modifier = Modifier.fillMaxWidth().height(190.dp),
+                        modifier = Modifier.fillMaxWidth().height(176.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         val labels = listOf("A", "B", "C", "D")
@@ -446,8 +475,9 @@ fun SpeedCalcScreen(
                                         selectedOption = selectedOption,
                                         modifier = Modifier.weight(1f).fillMaxHeight(),
                                         onClick = {
-                                            if (selectedOption != null) return@SpeedOptionCard
-                                            selectedOption = optIdx
+                                            if (viewingIndex != activeIndex || selectedOption != null) return@SpeedOptionCard
+                                            answeredOptions = answeredOptions + (viewingIndex to optIdx)
+                                            activeIndex = viewingIndex + 1
                                             val reactionMs = (elapsedMs - questionStartElapsedMs).coerceAtLeast(300L)
                                             if (optIdx == question.correctIndex) {
                                                 correctCount += 1
@@ -472,6 +502,51 @@ fun SpeedCalcScreen(
                                         }
                                     )
                                 }
+                            }
+                        }
+                    }
+
+                    // Bottom Review Navigation Bar
+                    if (viewingIndex > 0 || isReviewingCurrent) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SpeedNavButton(
+                                label = "← 上一题",
+                                enabled = viewingIndex > 0,
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    FeedbackEngine.tap()
+                                    if (viewingIndex > 0) {
+                                        stayOnCurrentToReview = true
+                                        coachQuestion = null
+                                        viewingIndex -= 1
+                                    }
+                                }
+                            )
+                            if (isReviewingCurrent) {
+                                SpeedNavButton(
+                                    label = "看拆解",
+                                    enabled = true,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        FeedbackEngine.tap()
+                                        coachQuestion = question
+                                    }
+                                )
+                                val nextLabel = if (viewingIndex >= questions.lastIndex) "查看结算" else "下一题 →"
+                                SpeedNavButton(
+                                    label = nextLabel,
+                                    enabled = true,
+                                    isPrimary = true,
+                                    modifier = Modifier.weight(1f),
+                                    onClick = {
+                                        FeedbackEngine.tap()
+                                        advanceStep()
+                                    }
+                                )
                             }
                         }
                     }
@@ -523,10 +598,17 @@ fun SpeedCalcScreen(
     }
 
     coachQuestion?.let { q ->
+        val isLastQ = viewingIndex >= questions.lastIndex
         SpeedCoachDialog(
             question = q,
             pendingReviews = SpeedCalcStatsStore.statFor(q.skill.id).pendingReviews,
-            onContinue = {
+            nextButtonLabel = if (isLastQ) "查看结算" else "下一题 →",
+            onDismissToReview = {
+                FeedbackEngine.tap()
+                stayOnCurrentToReview = true
+                coachQuestion = null
+            },
+            onNextQuestion = {
                 FeedbackEngine.tap()
                 coachQuestion = null
                 advanceStep()
@@ -536,8 +618,8 @@ fun SpeedCalcScreen(
                 BoxStorage.updateFeedbackSettings(
                     BoxStorage.feedbackSettings.copy(coachOnMistake = false)
                 )
+                stayOnCurrentToReview = true
                 coachQuestion = null
-                advanceStep()
             }
         )
     }
@@ -596,6 +678,42 @@ private fun SpeedToolbarBtn(
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.Medium,
                 color = if (highlighted) BoxColors.HintText else BoxColors.InkPrimary
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeedNavButton(
+    label: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    isPrimary: Boolean = false,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = modifier
+            .height(38.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = when {
+            !enabled -> BoxColors.SoftSurface
+            isPrimary -> BoxColors.InkPrimary
+            else -> BoxColors.SurfaceWhite
+        },
+        border = BorderStroke(1.dp, if (!enabled || !isPrimary) BoxColors.HairlineBorder else BoxColors.InkPrimary)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = when {
+                    !enabled -> BoxColors.InkMuted
+                    isPrimary -> Color.White
+                    else -> BoxColors.InkPrimary
+                }
             )
         }
     }
@@ -661,12 +779,14 @@ private fun SpeedOptionCard(
 private fun SpeedCoachDialog(
     question: SpeedQuestion,
     pendingReviews: Int,
-    onContinue: () -> Unit,
+    nextButtonLabel: String,
+    onDismissToReview: () -> Unit,
+    onNextQuestion: () -> Unit,
     onDisableCoaching: () -> Unit
 ) {
     Dialog(
-        onDismissRequest = onContinue,
-        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = false)
+        onDismissRequest = onDismissToReview,
+        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true)
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -674,15 +794,23 @@ private fun SpeedCoachDialog(
             border = BorderStroke(1.dp, BoxColors.HairlineBorder),
             shadowElevation = 10.dp
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(18.dp)) {
-                Text("选错啦 · 速算拆解", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = BoxColors.InkPrimary)
-                Spacer(modifier = Modifier.height(4.dp))
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("选错啦 · 速算拆解", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = BoxColors.InkPrimary)
+                    IconButton(onClick = onDismissToReview) {
+                        CloseCrossIcon()
+                    }
+                }
                 Text(
                     "已加强「${question.skill.label}」题型的推送频率",
                     fontSize = 12.sp,
                     color = BoxColors.InkSecondary
                 )
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -739,18 +867,32 @@ private fun SpeedCoachDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
-                Button(
-                    onClick = onContinue,
+                Spacer(modifier = Modifier.height(14.dp))
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = BoxColors.InkPrimary, contentColor = Color.White)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("记住了，下一题", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    OutlinedButton(
+                        onClick = onDismissToReview,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, BoxColors.HairlineBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = BoxColors.InkPrimary)
+                    ) {
+                        Text("回看本题", fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Button(
+                        onClick = onNextQuestion,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = BoxColors.InkPrimary, contentColor = Color.White)
+                    ) {
+                        Text(nextButtonLabel, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     TextButton(onClick = onDisableCoaching) {
-                        Text("不再弹出（仍会后台加练薄弱题型）", fontSize = 11.sp, color = BoxColors.InkMuted)
+                        Text("不再弹出（仍会后台加练薄弱题型，可在反馈设置重开）", fontSize = 11.sp, color = BoxColors.InkMuted)
                     }
                 }
             }

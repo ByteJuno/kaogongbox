@@ -145,4 +145,62 @@ class WeaknessStoreTest {
         assertTrue("dec_2_7" in decIds)
         assertTrue("dec_8_5" in decIds)
     }
+
+    @Test
+    fun eliminationOrderAndHesitationFlagUnfamiliarPairsUnlessSpeedBlitzed() {
+        // Dead-last clear on a normal 28s round flags as unfamiliar & promotes pendingReviews=2
+        var stat = PairStat("dec_10_5", pendingReviews = 1)
+        stat = WeaknessCalculator.recordCorrectMatch(
+            stat = stat,
+            reactionMs = 1100L,
+            nowMs = 1000L,
+            cleanInRound = true,
+            matchOrder = 12,
+            totalPairs = 12,
+            roundElapsedMs = 28000L
+        )
+        assertEquals(2, stat.lateClearCount)
+        assertEquals(2, stat.pendingReviews)
+        assertTrue(WeaknessCalculator.isWeak(stat))
+
+        // Early confident match (<4s, slot #2) clears lateClearCount and decrements pendingReviews
+        stat = WeaknessCalculator.recordCorrectMatch(
+            stat = stat,
+            reactionMs = 1500L,
+            nowMs = 2000L,
+            cleanInRound = true,
+            matchOrder = 2,
+            totalPairs = 12,
+            roundElapsedMs = 22000L
+        )
+        assertEquals(0, stat.lateClearCount)
+        assertEquals(1, stat.pendingReviews)
+
+        // Hesitation >= 4500ms mid-board also promotes pendingReviews to 2
+        stat = WeaknessCalculator.recordCorrectMatch(
+            stat = stat,
+            reactionMs = 5200L,
+            nowMs = 3000L,
+            cleanInRound = true,
+            matchOrder = 5,
+            totalPairs = 12,
+            roundElapsedMs = 25000L
+        )
+        assertEquals(2, stat.lateClearCount)
+        assertEquals(2, stat.pendingReviews)
+
+        // Speed-blitz (< 18s for 12 pairs) does NOT flag the 12th slot
+        var blitzStat = PairStat("int_7", pendingReviews = 1)
+        blitzStat = WeaknessCalculator.recordCorrectMatch(
+            stat = blitzStat,
+            reactionMs = 900L,
+            nowMs = 4000L,
+            cleanInRound = true,
+            matchOrder = 12,
+            totalPairs = 12,
+            roundElapsedMs = 15000L
+        )
+        assertEquals(0, blitzStat.lateClearCount)
+        assertEquals(0, blitzStat.pendingReviews)
+    }
 }

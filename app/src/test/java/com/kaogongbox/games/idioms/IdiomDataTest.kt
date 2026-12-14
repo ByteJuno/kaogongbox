@@ -1,6 +1,7 @@
 package com.kaogongbox.games.idioms
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -47,5 +48,30 @@ class IdiomDataTest {
         assertEquals(9, engine.state.correctCount)
         assertEquals(1, engine.state.mistakesCount)
         assertEquals(1, engine.state.roundWrongIds.size)
+    }
+
+    @Test
+    fun canGoBackToReviewPreviousQuestionWithoutDoubleScoring() {
+        val engine = IdiomDrillEngine(Random(101))
+        engine.startNewRound(IdiomData.modes.first(), emptyMap(), count = 10)
+
+        val q0 = engine.state.currentQuestion!!
+        engine.submitAnswer(choseLeft = !q0.correctIsLeft, currentElapsedMs = 1000L)
+        assertFalse(engine.advanceToNextQuestion(1200L))
+        assertEquals(1, engine.state.currentIndex)
+
+        // Go back to question 0 to review
+        assertTrue(engine.goToPrevious())
+        assertEquals(0, engine.state.currentIndex)
+        assertTrue(engine.state.isReviewingCurrent)
+
+        // Re-submitting on reviewed question is ignored (no double score)
+        assertEquals(IdiomAnswerOutcome.Ignored, engine.submitAnswer(choseLeft = q0.correctIsLeft, currentElapsedMs = 1500L))
+        assertEquals(1, engine.state.mistakesCount)
+
+        // Moving forward lands back on unanswered question 1
+        assertFalse(engine.advanceToNextQuestion(1600L))
+        assertEquals(1, engine.state.currentIndex)
+        assertFalse(engine.state.isReviewingCurrent)
     }
 }

@@ -28,6 +28,7 @@ data class GameState(
     val combo: Int = 0,
     val maxCombo: Int = 0,
     val roundWeakPairIds: Set<String> = emptySet(),
+    val roundLatePairIds: List<String> = emptyList(),
     val weakIncludedCount: Int = 0,
     val reviewPushCount: Int = 0,
     val isCompleted: Boolean = false
@@ -48,7 +49,10 @@ sealed class TapOutcome {
         val tileIds: Set<String>,
         val combo: Int,
         val reactionMs: Long,
+        val matchOrder: Int,
+        val totalPairs: Int,
         val wasCleanInRound: Boolean,
+        val suspectedByOrder: Boolean,
         val completed: Boolean
     ) : TapOutcome()
 
@@ -158,6 +162,21 @@ class BaihuafenEngine(
             val reactionMs = (currentElapsedMs - lastMatchElapsedMs).coerceAtLeast(300L)
             lastMatchElapsedMs = currentElapsedMs
             val wasCleanInRound = matchedPairId !in state.roundWeakPairIds
+            val suspectedByOrder = WeaknessCalculator.isSuspectedByOrder(
+                matchOrder = newMatchedCount,
+                totalPairs = state.totalPairs,
+                reactionMs = reactionMs,
+                roundElapsedMs = currentElapsedMs
+            )
+            val updatedLateIds = if (
+                suspectedByOrder &&
+                wasCleanInRound &&
+                matchedPairId !in state.roundLatePairIds
+            ) {
+                state.roundLatePairIds + matchedPairId
+            } else {
+                state.roundLatePairIds
+            }
 
             val updatedTiles = state.tiles.map { tile ->
                 if (tile.tileId in matchedIds) tile.copy(cleared = true) else tile
@@ -170,6 +189,7 @@ class BaihuafenEngine(
                 matchedCount = newMatchedCount,
                 combo = newCombo,
                 maxCombo = newMaxCombo,
+                roundLatePairIds = updatedLateIds,
                 isCompleted = completed
             )
             return TapOutcome.Matched(
@@ -177,7 +197,10 @@ class BaihuafenEngine(
                 tileIds = matchedIds,
                 combo = newCombo,
                 reactionMs = reactionMs,
+                matchOrder = newMatchedCount,
+                totalPairs = state.totalPairs,
                 wasCleanInRound = wasCleanInRound,
+                suspectedByOrder = suspectedByOrder,
                 completed = completed
             )
         } else {

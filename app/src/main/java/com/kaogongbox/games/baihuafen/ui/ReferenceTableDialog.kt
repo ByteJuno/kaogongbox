@@ -343,6 +343,20 @@ private fun ReferencePairRow(
                         )
                     }
                 }
+                stat.lateClearCount >= 2 -> {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = BoxColors.HintBg
+                    ) {
+                        Text(
+                            text = "常留最后",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BoxColors.HintText,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                        )
+                    }
+                }
                 isWeak -> {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
