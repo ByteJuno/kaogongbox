@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Back pink percent tile -->
+    <path
+        android:fillColor="#FFFFF2F1"
+        android:strokeColor="#FFE3989B"
+        android:strokeWidth="2.5"
+        android:pathData="M48,26 L76,26 A6,6 0 0,1 82,32 L82,60 A6,6 0 0,1 76,66 L48,66 A6,6 0 0,1 42,60 L42,32 A6,6 0 0,1 48,26 Z" />
+    <!-- Percent symbol on pink tile -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF9B3B3B"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:pathData="M56,52 L68,38" />
+    <path
+        android:fillColor="#FF9B3B3B"
+        android:pathData="M55,39 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+    <path
+        android:fillColor="#FF9B3B3B"
+        android:pathData="M63,51 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+
+    <!-- Front lavender fraction tile -->
+    <path
+        android:fillColor="#FFEFEFFF"
+        android:strokeColor="#FF9B9DE0"
+        android:strokeWidth="2.8"
+        android:pathData="M32,42 L60,42 A6,6 0 0,1 66,48 L66,76 A6,6 0 0,1 60,82 L32,82 A6,6 0 0,1 26,76 L26,48 A6,6 0 0,1 32,42 Z" />
+    <!-- Numerator 1 -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF283566"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M43,52 L46,49 L46,58" />
+    <!-- Fraction bar -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF283566"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:pathData="M37,62.5 L55,62.5" />
+    <!-- Denominator n / 7 motif -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF283566"
+        android:strokeWidth="2.8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M41,67.5 L51,67.5 L45,76.5" />
+</vector>
