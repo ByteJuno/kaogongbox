@@ -38,23 +38,48 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kaogongbox.core.AppUpdater
 import com.kaogongbox.core.BoxStorage
 import com.kaogongbox.core.FeedbackEngine
+import com.kaogongbox.core.GameCategory
 import com.kaogongbox.core.GameRegistry
 import com.kaogongbox.core.MiniGameSpec
 import com.kaogongbox.games.baihuafen.BaihuafenStatsStore
+import com.kaogongbox.games.formulas.FormulaData
+import com.kaogongbox.games.formulas.FormulaStatsStore
+import com.kaogongbox.games.idioms.IdiomData
+import com.kaogongbox.games.idioms.IdiomStatsStore
+import com.kaogongbox.games.powers.PowersData
+import com.kaogongbox.games.powers.PowersStatsStore
+import com.kaogongbox.games.speedcalc.SpeedCalcGenerator
+import com.kaogongbox.games.speedcalc.SpeedCalcStatsStore
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun HomeHubScreen(
     onOpenGame: (String) -> Unit
 ) {
-    // Observe revisions so returning from a game updates stats immediately
+    // Observe revisions from all 5 mini-games so stats update immediately on return
     val dailyStats = BoxStorage.dailyStats
     val dailyHistory = BoxStorage.dailyHistory
     @Suppress("UNUSED_VARIABLE")
-    val statsRev = BaihuafenStatsStore.statsRevision
+    val rev1 = BaihuafenStatsStore.statsRevision
+    @Suppress("UNUSED_VARIABLE")
+    val rev2 = PowersStatsStore.statsRevision
+    @Suppress("UNUSED_VARIABLE")
+    val rev3 = FormulaStatsStore.statsRevision
+    @Suppress("UNUSED_VARIABLE")
+    val rev4 = IdiomStatsStore.statsRevision
+    @Suppress("UNUSED_VARIABLE")
+    val rev5 = SpeedCalcStatsStore.statsRevision
+
     var showSettings by remember { mutableStateOf(false) }
+    var selectedCategory by remember { mutableStateOf<GameCategory?>(null) }
+    val pendingRelease = AppUpdater.availableRelease
+
+    val filteredGames = remember(selectedCategory) {
+        if (selectedCategory == null) GameRegistry.games
+        else GameRegistry.games.filter { it.category == selectedCategory }
+    }
 
     Column(
         modifier = Modifier
@@ -103,7 +128,56 @@ fun HomeHubScreen(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Unified study stats & 13-week check-in heatmap
+        if (pendingRelease != null) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable {
+                        FeedbackEngine.tap()
+                        AppUpdater.openDialogForAvailable()
+                    },
+                shape = RoundedCornerShape(14.dp),
+                color = BoxColors.HintBg,
+                border = BorderStroke(1.dp, BoxColors.HintBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "发现新版本 v${pendingRelease.version}",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = BoxColors.HintText
+                        )
+                        Text(
+                            text = "点击直接在应用内下载更新",
+                            fontSize = 11.5.sp,
+                            color = BoxColors.InkSecondary
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = BoxColors.InkPrimary
+                    ) {
+                        Text(
+                            text = "立即更新 →",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+
         CheckInHeatmapCard(
             dailyStats = dailyStats,
             dailyHistory = dailyHistory
@@ -111,16 +185,70 @@ fun HomeHubScreen(
 
         Spacer(modifier = Modifier.height(20.dp))
 
-        Text(
-            text = "可玩小游戏",
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = BoxColors.InkPrimary
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "速记小游戏 (${GameRegistry.games.size})",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = BoxColors.InkPrimary
+            )
+            Text(
+                text = "纯离线保存",
+                fontSize = 11.5.sp,
+                color = BoxColors.InkMuted
+            )
+        }
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        for (game in GameRegistry.games) {
+        // Category Filter Row
+        val categories = listOf(
+            null to "全部(${GameRegistry.games.size})",
+            GameCategory.DATA_ANALYSIS to "资料(${GameRegistry.games.count { it.category == GameCategory.DATA_ANALYSIS }})",
+            GameCategory.QUANT to "数量(${GameRegistry.games.count { it.category == GameCategory.QUANT }})",
+            GameCategory.VERBAL to "言语(${GameRegistry.games.count { it.category == GameCategory.VERBAL }})"
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            for ((cat, label) in categories) {
+                val active = selectedCategory == cat
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            FeedbackEngine.tap()
+                            selectedCategory = cat
+                        },
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (active) BoxColors.InkPrimary else BoxColors.SurfaceWhite,
+                    border = BorderStroke(
+                        1.dp,
+                        if (active) BoxColors.InkPrimary else BoxColors.HairlineBorder
+                    )
+                ) {
+                    Box(modifier = Modifier.padding(vertical = 7.dp), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = label,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (active) Color.White else BoxColors.InkSecondary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        for (game in filteredGames) {
             GameHeroCard(
                 spec = game,
                 onClick = {
@@ -132,65 +260,6 @@ fun HomeHubScreen(
         }
 
         Spacer(modifier = Modifier.height(8.dp))
-
-        Text(
-            text = "更多小游戏 · 持续扩展",
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = BoxColors.InkSecondary
-        )
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            color = BoxColors.SoftSurface.copy(alpha = 0.65f),
-            border = BorderStroke(1.dp, BoxColors.HairlineBorder)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp)
-            ) {
-                Text(
-                    text = "后续可以往小盒子里继续加入更多考公速记模块：",
-                    fontSize = 12.sp,
-                    color = BoxColors.InkSecondary
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    for (idea in GameRegistry.futureGameIdeas) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = BoxColors.SurfaceWhite,
-                            border = BorderStroke(1.dp, BoxColors.HairlineBorder)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                            ) {
-                                Text(
-                                    text = idea.title,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = BoxColors.InkPrimary
-                                )
-                                Text(
-                                    text = "${idea.category.label} · ${idea.note}",
-                                    fontSize = 10.sp,
-                                    color = BoxColors.InkSecondary
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
     }
 
     if (showSettings) {
@@ -280,65 +349,7 @@ private fun GameHeroCard(
                     )
                 }
 
-                // Miniature Macaron tiles preview
-                Box(
-                    modifier = Modifier.size(width = 86.dp, height = 68.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .size(width = 48.dp, height = 42.dp)
-                            .offset(x = 14.dp, y = (-10).dp),
-                        shape = RoundedCornerShape(8.dp),
-                        color = BoxColors.PercentBg,
-                        border = BorderStroke(1.2.dp, BoxColors.PercentBorder)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "14.3%",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = BoxColors.PercentText
-                            )
-                        }
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .size(width = 46.dp, height = 44.dp)
-                            .offset(x = (-14).dp, y = 10.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        color = BoxColors.FractionBg,
-                        border = BorderStroke(1.2.dp, BoxColors.FractionBorder),
-                        shadowElevation = 2.dp
-                    ) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Text(
-                                text = "1",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = BoxColors.FractionText,
-                                lineHeight = 12.sp
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .width(18.dp)
-                                    .height(1.3.dp)
-                                    .background(BoxColors.FractionText)
-                            )
-                            Text(
-                                text = "7",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = BoxColors.FractionText,
-                                lineHeight = 12.sp
-                            )
-                        }
-                    }
-                }
+                GameMiniaturePreview(gameId = spec.id)
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -401,6 +412,151 @@ private fun GameHeroCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun GameMiniaturePreview(gameId: String) {
+    when (gameId) {
+        GameRegistry.GAME_ID_BAIHUAFEN -> {
+            Box(modifier = Modifier.size(width = 86.dp, height = 68.dp), contentAlignment = Alignment.Center) {
+                MiniTile(
+                    text = "14.3%",
+                    bg = BoxColors.PercentBg,
+                    border = BoxColors.PercentBorder,
+                    textColor = BoxColors.PercentText,
+                    modifier = Modifier.size(width = 48.dp, height = 42.dp).offset(x = 14.dp, y = (-10).dp)
+                )
+                Surface(
+                    modifier = Modifier.size(width = 46.dp, height = 44.dp).offset(x = (-14).dp, y = 10.dp),
+                    shape = RoundedCornerShape(8.dp),
+                    color = BoxColors.FractionBg,
+                    border = BorderStroke(1.2.dp, BoxColors.FractionBorder),
+                    shadowElevation = 2.dp
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text("1", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BoxColors.FractionText, lineHeight = 12.sp)
+                        Box(modifier = Modifier.width(18.dp).height(1.3.dp).background(BoxColors.FractionText))
+                        Text("7", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = BoxColors.FractionText, lineHeight = 12.sp)
+                    }
+                }
+            }
+        }
+        PowersData.GAME_ID -> {
+            Box(modifier = Modifier.size(width = 86.dp, height = 68.dp), contentAlignment = Alignment.Center) {
+                MiniTile(
+                    text = "729",
+                    bg = Color(0xFFECF8F4),
+                    border = Color(0xFF6ABFA7),
+                    textColor = Color(0xFF17604B),
+                    modifier = Modifier.size(width = 48.dp, height = 42.dp).offset(x = 14.dp, y = (-10).dp)
+                )
+                MiniTile(
+                    text = "27²",
+                    bg = Color(0xFFFFF6EC),
+                    border = Color(0xFFE2A86B),
+                    textColor = Color(0xFF8C4B0C),
+                    elevation = 2.dp,
+                    modifier = Modifier.size(width = 46.dp, height = 44.dp).offset(x = (-14).dp, y = 10.dp)
+                )
+            }
+        }
+        FormulaData.GAME_ID -> {
+            Box(modifier = Modifier.size(width = 86.dp, height = 68.dp), contentAlignment = Alignment.Center) {
+                MiniTile(
+                    text = "A/(n+1)",
+                    bg = Color(0xFFEEF6FF),
+                    border = Color(0xFF7EAEE6),
+                    textColor = Color(0xFF1D4273),
+                    fontSize = 10.sp,
+                    modifier = Modifier.size(width = 54.dp, height = 38.dp).offset(x = 12.dp, y = (-10).dp)
+                )
+                MiniTile(
+                    text = "增长量",
+                    bg = Color(0xFFFFF9EC),
+                    border = Color(0xFFDFAF58),
+                    textColor = Color(0xFF7C4B00),
+                    fontSize = 10.5.sp,
+                    elevation = 2.dp,
+                    modifier = Modifier.size(width = 50.dp, height = 38.dp).offset(x = (-12).dp, y = 12.dp)
+                )
+            }
+        }
+        IdiomData.GAME_ID -> {
+            Box(modifier = Modifier.size(width = 86.dp, height = 68.dp), contentAlignment = Alignment.Center) {
+                MiniTile(
+                    text = "差强人意",
+                    bg = BoxColors.PercentBg,
+                    border = BoxColors.PercentBorder,
+                    textColor = BoxColors.PercentText,
+                    fontSize = 9.5.sp,
+                    modifier = Modifier.size(width = 56.dp, height = 34.dp).offset(x = 12.dp, y = (-12).dp)
+                )
+                MiniTile(
+                    text = "✓ 选词",
+                    bg = BoxColors.FractionBg,
+                    border = BoxColors.FractionBorder,
+                    textColor = BoxColors.FractionText,
+                    fontSize = 10.sp,
+                    elevation = 2.dp,
+                    modifier = Modifier.size(width = 52.dp, height = 34.dp).offset(x = (-12).dp, y = 12.dp)
+                )
+            }
+        }
+        SpeedCalcGenerator.GAME_ID -> {
+            Box(modifier = Modifier.size(width = 86.dp, height = 68.dp), contentAlignment = Alignment.Center) {
+                MiniTile(
+                    text = "÷ 7/11",
+                    bg = BoxColors.HintBg,
+                    border = BoxColors.HintBorder,
+                    textColor = BoxColors.HintText,
+                    fontSize = 10.5.sp,
+                    modifier = Modifier.size(width = 52.dp, height = 38.dp).offset(x = 12.dp, y = (-10).dp)
+                )
+                MiniTile(
+                    text = "秒杀",
+                    bg = BoxColors.SuccessBg,
+                    border = BoxColors.SuccessBorder,
+                    textColor = BoxColors.SuccessText,
+                    fontSize = 11.sp,
+                    elevation = 2.dp,
+                    modifier = Modifier.size(width = 48.dp, height = 38.dp).offset(x = (-12).dp, y = 12.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniTile(
+    text: String,
+    bg: Color,
+    border: Color,
+    textColor: Color,
+    modifier: Modifier = Modifier,
+    fontSize: androidx.compose.ui.unit.TextUnit = 11.sp,
+    elevation: androidx.compose.ui.unit.Dp = 0.dp
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = bg,
+        border = BorderStroke(1.2.dp, border),
+        shadowElevation = elevation
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = text,
+                fontSize = fontSize,
+                fontWeight = FontWeight.Bold,
+                color = textColor,
+                maxLines = 1
+            )
         }
     }
 }

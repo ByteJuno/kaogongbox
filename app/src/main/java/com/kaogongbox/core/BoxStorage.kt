@@ -32,6 +32,7 @@ object BoxStorage {
     private const val KEY_FEEDBACK_SETTINGS = "box_feedback_settings"
     private const val KEY_DAILY_STATS = "box_daily_stats"
     private const val KEY_DAILY_HISTORY = "box_daily_history"
+    private const val KEY_DISMISSED_UPDATE_VERSION = "box_dismissed_update_version"
 
     private lateinit var prefs: SharedPreferences
 
@@ -108,6 +109,14 @@ object BoxStorage {
 
     fun removeGameKey(gameId: String, key: String) {
         prefs.edit().remove(namespacedKey(gameId, key)).apply()
+    }
+
+    fun getDismissedUpdateVersion(): String {
+        return prefs.getString(KEY_DISMISSED_UPDATE_VERSION, "") ?: ""
+    }
+
+    fun setDismissedUpdateVersion(version: String) {
+        prefs.edit().putString(KEY_DISMISSED_UPDATE_VERSION, version).apply()
     }
 
     private fun namespacedKey(gameId: String, key: String): String = "game_${gameId}_$key"

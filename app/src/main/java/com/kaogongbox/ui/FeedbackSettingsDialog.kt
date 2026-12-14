@@ -26,20 +26,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.kaogongbox.core.AppUpdater
 import com.kaogongbox.core.BoxStorage
 import com.kaogongbox.core.FeedbackEngine
+import com.kaogongbox.core.UpdateUiState
 
 @Composable
 fun FeedbackSettingsDialog(
     onDismiss: () -> Unit,
     onResetBaihuafenStats: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
     val settings = BoxStorage.feedbackSettings
     var confirmClear by remember { mutableStateOf(false) }
+    val updateState = AppUpdater.uiState
+    val isCheckingUpdate = updateState is UpdateUiState.Checking
+    val manualMsg = AppUpdater.lastManualCheckMessage
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -116,6 +123,61 @@ fun FeedbackSettingsDialog(
                         FeedbackEngine.tap()
                     }
                 )
+
+                HorizontalDivider(color = BoxColors.HairlineBorder.copy(alpha = 0.7f))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = "应用版本 v${AppUpdater.currentVersionName}",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = BoxColors.InkPrimary
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        val statusSubtitle = when {
+                            isCheckingUpdate -> "正在检查 GitHub 最新版本..."
+                            manualMsg != null -> manualMsg
+                            AppUpdater.availableRelease != null -> "发现新版本 v${AppUpdater.availableRelease?.version}"
+                            else -> "启动时自动静默检查更新"
+                        }
+                        Text(
+                            text = statusSubtitle,
+                            fontSize = 12.sp,
+                            color = if (AppUpdater.availableRelease != null) BoxColors.HintText else BoxColors.InkSecondary
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            FeedbackEngine.tap()
+                            if (AppUpdater.availableRelease != null) {
+                                AppUpdater.openDialogForAvailable()
+                            } else {
+                                AppUpdater.checkForUpdate(context, silent = false)
+                            }
+                        },
+                        enabled = !isCheckingUpdate,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, BoxColors.AccentIndigo),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = BoxColors.AccentIndigo)
+                    ) {
+                        Text(
+                            text = when {
+                                isCheckingUpdate -> "检查中"
+                                AppUpdater.availableRelease != null -> "去更新"
+                                else -> "检查更新"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
 
                 if (onResetBaihuafenStats != null) {
                     Spacer(modifier = Modifier.height(14.dp))
