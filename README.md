@@ -30,3 +30,7 @@ $env:JAVA_HOME = "D:\DevTools\Java\jdk-21"
 # 构建正式版签名 APK
 .\gradlew.bat assembleRelease
 ```
+
+## 许可证
+
+本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)。
